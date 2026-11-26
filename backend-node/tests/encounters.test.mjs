@@ -278,3 +278,54 @@ test('passing on event 3 purchases permits two display replacements without gran
   assert.equal(game.investigators['agnes-baker'].clues, 0)
   assert.equal(game.phase, 'MythosPhase')
 })
+
+test('event 6 gains an ally and resolves Leland’s Curio before starting the influence test', () => {
+  let game = eventEncounter('aoa-event-06', 'train-station', 'agnes-baker', undefined, false)
+  const id = code => Number(Object.keys(game.cards).find(id => game.cards[id] === code))
+  const leland = id('leland-williams')
+  const shotgun = id('shotgun')
+  const curio = id('secret-page')
+  const piles = game.coreDrawPiles
+  piles.ally = [leland, ...piles.ally.filter(card => card !== leland)]
+  const items = [...piles.item, ...piles.display].filter(card => card !== shotgun && card !== curio)
+  piles.display = items.slice(0, 5)
+  piles.item = [shotgun, curio, ...items.slice(5)]
+  choose(game, 'ResolveEncounter')
+  assert.equal(game.questions[1].prompt, 'Gain an item')
+  assert.ok(game.investigators['agnes-baker'].assets.includes(leland))
+  assert.ok(!piles.ally.includes(leland))
+  game = JSON.parse(JSON.stringify(game))
+  const draw = game.questions[1].choices.findIndex(option => option.label.contents === 'Draw from the item deck')
+  assert.ok(answerAzathoth(game, 1, draw))
+  assert.equal(game.coreDrawPiles.item.at(-1), shotgun)
+  assert.ok(game.investigators['agnes-baker'].assets.includes(curio))
+  assert.ok(!game.coreDrawPiles.item.includes(curio))
+  assert.equal(game.test.skill, 'Influence')
+})
+
+test('event 21 draws the existing top spell before asking for the Will test', () => {
+  const game = eventEncounter('aoa-event-21', 'black-cave', 'agnes-baker', undefined, false)
+  const [spell, ...rest] = game.coreDrawPiles.spell
+  choose(game, 'ResolveEncounter')
+  assert.deepEqual(game.coreDrawPiles.spell, rest)
+  assert.equal(game.assets[spell].owner, 'agnes-baker')
+  assert.equal(game.test.skill, 'Will')
+})
+
+test('event 20 recovery chooses one eligible ally for both health and sanity', () => {
+  const game = eventEncounter('aoa-event-20', 'tick-tock-club')
+  const card = game.coreDrawPiles.ally.shift()
+  const investigator = game.investigators['agnes-baker']
+  investigator.damage = 1
+  investigator.horror = 2
+  investigator.assets.push(card)
+  game.assets[card] = { card, owner: 'agnes-baker', damage: 1, horror: 1, flipped: false }
+  choose(game, 'ChooseEncounterEffect', 'Spend $1')
+  assert.equal(game.questions[1].prompt, 'Choose who recovers')
+  choose(game, 'RecoverEncounterTarget', card)
+  assert.equal(game.assets[card].damage, 0)
+  assert.equal(game.assets[card].horror, 0)
+  assert.equal(investigator.damage, 1)
+  assert.equal(investigator.horror, 2)
+  assert.equal(investigator.clues, 1)
+})

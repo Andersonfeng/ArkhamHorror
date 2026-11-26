@@ -71,6 +71,8 @@ type Command =
   | { tag: 'FinishBuying'; contents?: number }
   | { tag: 'BuyDisplayCard'; contents: { card: number; price: number } }
   | { tag: 'CycleDisplayCard'; contents: { card: number; remaining: number } }
+  | { tag: 'GainEncounterAsset'; contents: number | null }
+  | { tag: 'RecoverEncounterTarget'; contents: number | null }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -493,14 +495,10 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       nextEncounterEffect(game, investigator)
       break
     }
-    case 'recover': {
-      const before = investigator[effect.harm]
-      investigator[effect.harm] = Math.max(0, before - effect.amount)
-      game.log.push('@' + investigator.id + ' recovers ' + (before - investigator[effect.harm]) + ' ' + effect.harm)
-      game.encounterEffects!.shift()
-      nextEncounterEffect(game, investigator)
+    case 'recover':
+    case 'recover-both':
+      promptRecovery(game, investigator, effect)
       break
-    }
     case 'gain': {
       const amount = effect.amount === 'successes' ? game.encounterTestSuccesses ?? 0 : effect.amount
       investigator[effect.resource] += amount
@@ -536,6 +534,9 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
     case 'buy':
       promptPurchase(game, investigator, effect)
       break
+    case 'acquire':
+      promptAcquisition(game, investigator, effect)
+      break
     case 'focus':
       focusQuestion(game, investigator)
       break
@@ -554,6 +555,111 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
     default:
       finishEncounter(game)
   }
+}
+
+type Acquisition = Extract<EncounterEffect, { kind: 'acquire' }>
+type Recovery = Extract<EncounterEffect, { kind: 'recover' | 'recover-both' }>
+
+function coreCard(game: AzathothGame, id: number) {
+  return coreDrawCards[game.cards[id] as CoreDrawCode]
+}
+
+function matchesAcquisition(game: AzathothGame, id: number, effect: Acquisition) {
+  const def = coreCard(game, id)
+  return def?.deck === effect.pile && (!effect.trait || ('traits' in def && (def.traits as readonly string[]).includes(effect.trait)))
+}
+
+function promptAcquisition(game: AzathothGame, investigator: Investigator, effect: Acquisition) {
+  const piles = game.coreDrawPiles
+  if (!piles) {
+    game.status = 'Preview complete'
+    game.log.push('This save predates the asset deck setup.')
+    return
+  }
+  if (effect.pile !== 'item') {
+    acquireEncounterAsset(game, investigator, null)
+    return
+  }
+  const matches = piles.display.filter(id => matchesAcquisition(game, id, effect))
+  ask(game, 'Gain an item', [
+    ...matches.map(id => choice('CardLabel', id, { tag: 'GainEncounterAsset', contents: id })),
+    choice('TextLabel', 'Draw from the item deck', { tag: 'GainEncounterAsset', contents: null }),
+  ])
+}
+
+function acquireEncounterAsset(game: AzathothGame, investigator: Investigator, fromDisplay: number | null) {
+  const effect = game.encounterEffects?.[0]
+  const piles = game.coreDrawPiles
+  if (effect?.kind !== 'acquire' || !piles) throw new Error('Missing asset acquisition')
+  let gained: number
+  if (fromDisplay !== null) {
+    if (!piles.display.includes(fromDisplay) || !matchesAcquisition(game, fromDisplay, effect)) {
+      throw new Error('Invalid asset acquisition')
+    }
+    gained = fromDisplay
+    piles.display = piles.display.filter(id => id !== gained)
+  } else {
+    const deck = piles[effect.pile]
+    const index = deck.findIndex(id => matchesAcquisition(game, id, effect))
+    if (index === -1) {
+      advanceEncounter(game, investigator)
+      return
+    }
+    gained = deck[index]
+    const skipped = shuffleCards(game.seed!, deck.slice(0, index))
+    game.seed = skipped.seed
+    piles[effect.pile] = [...deck.slice(index + 1), ...skipped.cards]
+  }
+  attachAsset(game, investigator, gained)
+  refillDisplay(piles)
+  game.log.push('@' + investigator.id + ' gains ' + cardName(game.cards[gained]))
+  const afterGain: EncounterEffect[] = game.cards[gained] === 'leland-williams'
+    ? [{ kind: 'acquire', pile: 'item', trait: 'Curio' }]
+    : []
+  advanceEncounter(game, investigator, afterGain)
+}
+
+function recoveryAmounts(effect: Recovery) {
+  return effect.kind === 'recover-both' ? [effect.health, effect.sanity] as const
+    : effect.harm === 'damage' ? [effect.amount, 0] as const : [0, effect.amount] as const
+}
+
+function promptRecovery(game: AzathothGame, investigator: Investigator, effect: Recovery) {
+  if (effect.kind === 'recover' && effect.selfOnly) {
+    recoverEncounterTarget(game, investigator, null)
+    return
+  }
+  const [health, sanity] = recoveryAmounts(effect)
+  const hurt = (target: { damage: number; horror: number }) =>
+    (health > 0 && target.damage > 0) || (sanity > 0 && target.horror > 0)
+  const targets: (number | null)[] = hurt(investigator) ? [null] : []
+  for (const id of investigator.assets) {
+    if (coreCard(game, id)?.deck === 'ally' && hurt(game.assets[id])) targets.push(id)
+  }
+  if (targets.length < 2) {
+    if (targets.length === 0) advanceEncounter(game, investigator)
+    else recoverEncounterTarget(game, investigator, targets[0])
+    return
+  }
+  ask(game, 'Choose who recovers', targets.map(id => id === null
+    ? choice('InvestigatorLabel', investigator.id, { tag: 'RecoverEncounterTarget', contents: null })
+    : choice('CardLabel', id, { tag: 'RecoverEncounterTarget', contents: id }),
+  ))
+}
+
+function recoverEncounterTarget(game: AzathothGame, investigator: Investigator, card: number | null) {
+  const effect = game.encounterEffects?.[0]
+  if (effect?.kind !== 'recover' && effect?.kind !== 'recover-both') throw new Error('Missing recovery')
+  const target = card === null ? investigator : game.assets[card]
+  const [health, sanity] = recoveryAmounts(effect)
+  const healed = Math.min(health, target.damage)
+  const calmed = Math.min(sanity, target.horror)
+  target.damage -= healed
+  target.horror -= calmed
+  const name = card === null ? '@' + investigator.id : cardName(game.cards[card])
+  if (healed > 0) game.log.push(name + ' recovers ' + healed + ' damage')
+  if (calmed > 0) game.log.push(name + ' recovers ' + calmed + ' horror')
+  advanceEncounter(game, investigator)
 }
 
 function promptPurchase(game: AzathothGame, investigator: Investigator, effect: Extract<EncounterEffect, {kind: 'buy'}>) {
@@ -953,6 +1059,12 @@ function dispatch(game: AzathothGame, command: Command) {
       promptDisplayCycle(game, investigator, remaining)
       break
     }
+    case 'GainEncounterAsset':
+      acquireEncounterAsset(game, investigator, command.contents)
+      break
+    case 'RecoverEncounterTarget':
+      recoverEncounterTarget(game, investigator, command.contents)
+      break
     case 'TradeRemnant':
       investigator.remnants--
       investigator.money += 3

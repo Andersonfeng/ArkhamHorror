@@ -4,7 +4,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Event encounter effects", "Full encounter and other decks", "Codex effects and endings", "Complete scenario setup and seeded trace"]
+    "remaining": ["Event 14 Unvisited Isle branch and full shared-rule parity for event encounters", "Full encounter and other decks", "Codex effects and endings", "Complete scenario setup and seeded trace"]
   },
   "backend/ah3e/library/AH3e/Content/Core/Investigators.hs": {
     "ts": ["backend-node/src/investigators.ts", "backend-node/src/azathoth.ts"],
@@ -87,21 +87,21 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Item deck gains, purchase modifiers and acquisition hooks", "Ongoing item effects and expansion data"]
+    "remaining": ["Remaining purchase modifiers and acquisition hooks", "Ongoing item effects and expansion data"]
   },
   "backend/ah3e/library/AH3e/Content/Allies.hs": {
     "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Acquisition, ally effects and expansion data"]
+    "remaining": ["Remaining ally effects and expansion data"]
   },
   "backend/ah3e/library/AH3e/Content/Spells.hs": {
     "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Acquisition, casting, spell effects and expansion data"]
+    "remaining": ["Casting, spell effects and expansion data"]
   },
   "backend/ah3e/library/AH3e/Content/Headlines.hs": {
     "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],

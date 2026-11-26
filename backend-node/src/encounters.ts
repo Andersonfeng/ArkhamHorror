@@ -2,7 +2,8 @@ export type Skill = 'Lore' | 'Influence' | 'Observation' | 'Strength' | 'Will'
 export type EncounterCost = { kind: 'money' | 'remnants'; amount: number } | { kind: 'delay' }
 
 export type EncounterEffect =
-  | { kind: 'recover'; harm: 'damage' | 'horror'; amount: number }
+  | { kind: 'recover'; harm: 'damage' | 'horror'; amount: number; selfOnly?: boolean }
+  | { kind: 'recover-both'; health: number; sanity: number }
   | { kind: 'focus' }
   | { kind: 'test'; skill: Skill; onPass?: EncounterEffect[]; onFail?: EncounterEffect[]; reward?: 'remnant' | 'blessed' }
   | { kind: 'trade-remnant' }
@@ -12,6 +13,7 @@ export type EncounterEffect =
   | { kind: 'may-pay'; cost: EncounterCost; then: EncounterEffect[] }
   | { kind: 'choose'; options: { label: string; cost?: EncounterCost; effects: EncounterEffect[] }[] }
   | { kind: 'buy'; trait: 'Common' | 'Curio'; limit?: number; halfPrice?: boolean; ifBought?: EncounterEffect[] }
+  | { kind: 'acquire'; pile: 'item' | 'ally' | 'spell'; trait?: string }
 
 const clue: EncounterEffect = { kind: 'neighborhood-clue' }
 const gain = (resource: 'money' | 'remnants', amount: number | 'successes'): EncounterEffect => ({ kind: 'gain', resource, amount })
@@ -28,6 +30,16 @@ const clueThenTrade = [clue, { kind: 'trade-remnant' }] satisfies EncounterEffec
 const tradeForClue = [mayPay(remnant, threeDollars, clue)]
 const buy = (trait: 'Common' | 'Curio', limit?: number, ifBought?: EncounterEffect[], halfPrice?: boolean): EncounterEffect =>
   ({ kind: 'buy', trait, limit, ifBought, halfPrice })
+const ally = { kind: 'acquire', pile: 'ally' } satisfies EncounterEffect
+const spell = { kind: 'acquire', pile: 'spell' } satisfies EncounterEffect
+const common = { kind: 'acquire', pile: 'item', trait: 'Common' } satisfies EncounterEffect
+const curio = { kind: 'acquire', pile: 'item', trait: 'Curio' } satisfies EncounterEffect
+const influenceOrRemnant = (...effects: EncounterEffect[]): EncounterEffect => ({
+  kind: 'choose', options: [
+    { label: 'Test influence', effects: [pass('Influence', ...effects)] },
+    { label: 'Spend one remnant', cost: remnant, effects },
+  ],
+})
 
 export const eventEncounterRules: Partial<Record<string, Record<string, EncounterEffect[]>>> = {
   'aoa-event-01': {
@@ -35,29 +47,36 @@ export const eventEncounterRules: Partial<Record<string, Record<string, Encounte
     'police-station': [pass('Observation', clue)],
     'velmas-diner': [recover('damage', 2), mayPay(money(1), recover('damage', 2), clue)],
   },
-  'aoa-event-02': { 'general-store': [clue, buy('Common')], graveyard: [pass('Strength', threeDollars, clue)] },
-  'aoa-event-03': { 'general-store': [buy('Common', undefined, [clue])], graveyard: [{ kind: 'choose', options: [
+  'aoa-event-02': { 'black-cave': [pass('Lore', spell, clue)], 'general-store': [clue, buy('Common')], graveyard: [pass('Strength', threeDollars, clue)] },
+  'aoa-event-03': { 'black-cave': [clue, pass('Lore', spell)], 'general-store': [buy('Common', undefined, [clue])], graveyard: [{ kind: 'choose', options: [
     { label: 'Test strength', effects: [pass('Strength', threeDollars, clue)] },
     { label: 'Become delayed', cost: delay, effects: [threeDollars, clue] },
   ] }] },
   'aoa-event-04': {
     'hibbs-roadhouse': [mayPay(money(1), recover('horror', 3), clue)],
+    'police-station': [influenceOrRemnant(common, clue)],
     'velmas-diner': clueThenHealth,
   },
   'aoa-event-05': {
     'arkham-asylum': [recover('horror', 2), pass('Observation', clue)],
+    'independence-square': [clue, pass('Will', curio)],
     'la-bella-luna': [pass('Influence', threeDollars, clue)],
   },
   'aoa-event-06': {
     'arkham-advertiser': [gain('money', 2), pass('Observation', clue)],
     'curiositie-shoppe': [clue, buy('Curio')],
+    'train-station': [ally, pass('Influence', clue)],
   },
   'aoa-event-07': {
     'hibbs-roadhouse': [mayPay(money(1), recover('horror', 3)), pass('Observation', clue)],
+    'police-station': [pass('Observation', common, clue)],
     'velmas-diner': [clue, mayPay(money(5), recover('damage', 3))],
   },
-  'aoa-event-08': { 'river-docks': tradeForClue, 'tick-tock-club': clueThenSanity },
-  'aoa-event-09': { 'arkham-advertiser': clueThenTrade, 'curiositie-shoppe': [buy('Curio'), pass('Lore', clue)] },
+  'aoa-event-08': { 'river-docks': tradeForClue, 'tick-tock-club': clueThenSanity, 'unvisited-isle': [pass('Will', curio, clue)] },
+  'aoa-event-09': {
+    'arkham-advertiser': clueThenTrade, 'curiositie-shoppe': [buy('Curio'), pass('Lore', clue)],
+    'train-station': [pass('Influence', ally, clue)],
+  },
   'aoa-event-10': {
     'river-docks': clueThenTrade,
     'tick-tock-club': [{ kind: 'choose', options: [
@@ -71,40 +90,68 @@ export const eventEncounterRules: Partial<Record<string, Record<string, Encounte
     'independence-square': [clue, buy('Common', 1)],
     'la-bella-luna': [gain('money', 2), pass('Observation', clue)],
   },
-  'aoa-event-12': { 'tick-tock-club': [recover('damage', 1), recover('horror', 1), pass('Lore', clue)] },
-  'aoa-event-13': { 'arkham-advertiser': tradeForClue, 'curiositie-shoppe': [buy('Curio', 1, [clue], true)] },
+  'aoa-event-12': {
+    'river-docks': [common, pass('Observation', clue)],
+    'tick-tock-club': [{ kind: 'recover-both', health: 1, sanity: 1 }, pass('Lore', clue)],
+    'unvisited-isle': [clue, pass('Will', curio)],
+  },
+  'aoa-event-13': {
+    'arkham-advertiser': tradeForClue, 'curiositie-shoppe': [buy('Curio', 1, [clue], true)],
+    'train-station': [clue, pass('Influence', ally)],
+  },
   'aoa-event-14': {
     'river-docks': clueThenTrade,
     'tick-tock-club': [mayPay(money(1), recover('damage', 3)), pass('Observation', clue)],
   },
-  'aoa-event-15': { 'arkham-advertiser': [mayPay(delay, clue, threeDollars)], 'curiositie-shoppe': [clue, buy('Curio')] },
+  'aoa-event-15': {
+    'arkham-advertiser': [mayPay(delay, clue, threeDollars)], 'curiositie-shoppe': [clue, buy('Curio')],
+    'train-station': [pass('Influence', clue, ally)],
+  },
   'aoa-event-16': {
     'arkham-asylum': clueThenSanity,
     'independence-square': [buy('Curio'), pass('Observation', clue)],
     'la-bella-luna': [pass('Observation', threeDollars, clue)],
   },
-  'aoa-event-17': { 'arkham-advertiser': clueThenTrade },
-  'aoa-event-18': { graveyard: [clue, pass('Strength', gain('money', 'successes'))] },
+  'aoa-event-17': {
+    'arkham-advertiser': clueThenTrade, 'curiositie-shoppe': [buy('Curio', undefined, [clue])],
+    'train-station': [pass('Influence', ally, clue)],
+  },
+  'aoa-event-18': {
+    'black-cave': [pass('Will', clue), mayPay(delay, spell)],
+    'general-store': [buy('Common', undefined, [clue])],
+    graveyard: [clue, pass('Strength', gain('money', 'successes'))],
+  },
   'aoa-event-19': {
     'hibbs-roadhouse': clueThenSanity,
+    'police-station': [clue, influenceOrRemnant(common)],
     'velmas-diner': [mayPay(money(1), recover('damage', 3)), pass('Observation', clue)],
   },
   'aoa-event-20': {
-    'tick-tock-club': [mayPay(money(1), recover('damage', 2), recover('horror', 2), clue)],
+    'river-docks': [mayPay(remnant, common, clue)],
+    'tick-tock-club': [mayPay(money(1), { kind: 'recover-both', health: 2, sanity: 2 }, clue)],
+    'unvisited-isle': [clue, pass('Will', curio)],
   },
-  'aoa-event-21': { 'general-store': [clue, buy('Common')], graveyard: [gain('money', 2), pass('Will', clue)] },
+  'aoa-event-21': {
+    'black-cave': [spell, pass('Will', clue)],
+    'general-store': [clue, buy('Common')], graveyard: [gain('money', 2), pass('Will', clue)],
+  },
   'aoa-event-22': {
     'river-docks': [{ kind: 'choose', options: [
       { label: 'Test lore', effects: [pass('Lore', clue, threeDollars)] },
       { label: 'Spend one remnant', cost: remnant, effects: [clue, threeDollars] },
     ] }],
     'tick-tock-club': clueThenHealth,
+    'unvisited-isle': [curio, pass('Lore', clue)],
   },
   'aoa-event-23': {
-    'arkham-asylum': [mayPay(money(1), recover('horror', 2), clue)],
+    'arkham-asylum': [mayPay(money(1), { kind: 'recover', harm: 'horror', amount: 2, selfOnly: true }, clue)],
+    'independence-square': [mayPay(money(1), curio, clue)],
     'la-bella-luna': [clue, pass('Observation', threeDollars)],
   },
-  'aoa-event-24': { 'arkham-advertiser': tradeForClue, 'curiositie-shoppe': [buy('Curio'), pass('Observation', clue)] },
+  'aoa-event-24': {
+    'arkham-advertiser': tradeForClue, 'curiositie-shoppe': [buy('Curio'), pass('Observation', clue)],
+    'train-station': [clue, pass('Influence', ally)],
+  },
 }
 
 export const encounterRules = {

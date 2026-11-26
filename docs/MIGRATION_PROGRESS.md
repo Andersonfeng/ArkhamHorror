@@ -36,6 +36,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 19. Connected solo defeat to the remaining Mythos draws and the round-end replacement question. Replacement assigns the new investigator to the same seat, awards starting possessions and places the investigator at the starting space without replaying scenario setup. A test covers the choice across save and restore and verifies the original codex and accumulated doom survive. The complete roster, multiplayer turn handling, and the no-investigators-remain loss still need migration.
 
+20. Added solo attacks to the action menu, including while engaged. The seven scenario monsters supply their printed Strength modifiers. Storm of Spirits offers Lore with the same modifier. The shared dice flow carries the target through save and restore, deals one damage per success, and returns defeated monsters to the deck. Implemented printed remnants and the High Priest and Swift Byakhee rewards. Combat asset bonuses, reaction windows, and evade remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

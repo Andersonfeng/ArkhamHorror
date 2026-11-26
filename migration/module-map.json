@@ -45,7 +45,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Complete message dispatcher", "Remaining actions and Mythos tokens", "Replacement across full roster, multiplayer, and roster exhaustion", "Trigger windows and effects"]
+    "remaining": ["Complete message dispatcher", "Remaining actions and Mythos tokens", "Attack asset bonuses, provocation and reaction windows", "Replacement across full roster, multiplayer, and roster exhaustion", "Trigger windows and effects"]
   },
   "backend/ah3e/library/AH3e/Engine.hs": {
     "ts": ["backend-node/src/game-queue.ts", "backend-node/src/azathoth.ts", "backend-node/src/tables.ts"],

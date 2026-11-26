@@ -437,6 +437,39 @@ function startMythos(token) {
   return game
 }
 
+test('attack chooses a local monster, applies its modifier, and awards the High Priest spell', () => {
+  let game = newAzathothGame(1, '1')
+  choose(game, 'SelectInvestigator', 'agnes-baker')
+  choose(game, 'GainStartingPossession', ['Storm of Spirits', ['storm-of-spirits']])
+  choose(game, 'ClearActiveCard')
+  choose(game, 'ClearActiveCard')
+  const card = game.monsterDeck.find(id => game.cards[id] === 'high-priest')
+  const spell = game.coreDrawPiles.spell[0]
+  game.monsterDeck = game.monsterDeck.filter(id => id !== card)
+  game.monsters[card] = { card, space: 'train-station', state: { tag: 'Ready' }, damage: 0 }
+  choose(game, 'ClearActiveCard')
+  choose(game, 'Attack')
+  choose(game, 'AttackMonster', card)
+  assert.deepEqual(game.monsters[card].state, { tag: 'Engaged', contents: ['agnes-baker'] })
+  const storm = game.investigators['agnes-baker'].assets.find(id => game.cards[id] === 'storm-of-spirits')
+  choose(game, 'BeginAttackTest', ['Test lore with Storm of Spirits', [storm]])
+  assert.equal(game.test.skill, 'Lore')
+  assert.equal(game.test.modifier, -1)
+  choose(game, 'RollEncounterTest')
+  assert.equal(game.test.dice.length, 3)
+  game.test.dice[0].value = 6
+  game.test.dice[1].value = 5
+  game.test.dice[2].value = 1
+  choose(game, 'FinishEncounterTest')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(game.monsters[card], undefined)
+  assert.equal(game.monsterDeck[0], card)
+  assert.ok(game.investigators['agnes-baker'].assets.includes(spell))
+  assert.ok(!game.questions[1].choices.some(choice => choice.messages[0].tag === 'Attack'))
+  assert.ok(game.questions[1].choices.some(choice => choice.messages[0].tag === 'Move'))
+})
+
 test('two acknowledged blank draws return the empty cup’s tokens and start a new round', () => {
   let game = startMythos('BlankToken')
   const investigator = game.investigators['agnes-baker']

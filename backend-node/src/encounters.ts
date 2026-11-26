@@ -14,6 +14,7 @@ export type EncounterEffect =
   | { kind: 'choose'; options: { label: string; cost?: EncounterCost; effects: EncounterEffect[] }[] }
   | { kind: 'buy'; trait: 'Common' | 'Curio'; limit?: number; halfPrice?: boolean; ifBought?: EncounterEffect[] }
   | { kind: 'acquire'; pile: 'item' | 'ally' | 'spell'; trait?: string }
+  | { kind: 'harm'; damage: number; horror: number }
 
 const clue: EncounterEffect = { kind: 'neighborhood-clue' }
 const gain = (resource: 'money' | 'remnants', amount: number | 'successes'): EncounterEffect => ({ kind: 'gain', resource, amount })
@@ -102,6 +103,10 @@ export const eventEncounterRules: Partial<Record<string, Record<string, Encounte
   'aoa-event-14': {
     'river-docks': clueThenTrade,
     'tick-tock-club': [mayPay(money(1), recover('damage', 3)), pass('Observation', clue)],
+    'unvisited-isle': [{
+      kind: 'test', skill: 'Lore', onPass: [curio, clue],
+      onFail: [{ kind: 'harm', damage: 0, horror: 1 }],
+    }],
   },
   'aoa-event-15': {
     'arkham-advertiser': [mayPay(delay, clue, threeDollars)], 'curiositie-shoppe': [clue, buy('Curio')],

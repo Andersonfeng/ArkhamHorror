@@ -4,7 +4,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Event 14 Unvisited Isle branch and full shared-rule parity for event encounters", "Full encounter and other decks", "Codex effects and endings", "Complete scenario setup and seeded trace"]
+    "remaining": ["Shared-rule parity for all event encounters", "Full encounter and other decks", "Codex effects and endings", "Complete scenario setup and seeded trace"]
   },
   "backend/ah3e/library/AH3e/Content/Core/Investigators.hs": {
     "ts": ["backend-node/src/investigators.ts", "backend-node/src/azathoth.ts"],

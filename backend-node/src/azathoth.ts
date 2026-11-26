@@ -48,6 +48,15 @@ interface MoveState {
   ignoringMonsters: boolean
 }
 type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' }
+type HarmStat = 'damage' | 'horror'
+interface HarmPlan {
+  source: string
+  damage: number
+  horror: number
+  damageTo?: [number, number]
+  horrorTo?: [number, number]
+  resume: 'monster-attacks' | 'encounter'
+}
 type Command =
   | { tag: 'SelectInvestigator'; contents: InvestigatorId }
   | { tag: 'GainStartingPossession'; contents: CardCode }
@@ -73,6 +82,8 @@ type Command =
   | { tag: 'CycleDisplayCard'; contents: { card: number; remaining: number } }
   | { tag: 'GainEncounterAsset'; contents: number | null }
   | { tag: 'RecoverEncounterTarget'; contents: number | null }
+  | { tag: 'AssignHarm'; contents: { plan: HarmPlan; stat: HarmStat; card: number; most: number } }
+  | { tag: 'ContinueHarm'; contents: { plan: HarmPlan; stat: HarmStat } }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -80,7 +91,7 @@ type Question = { prompt: string; choices: Choice[] }
 interface Investigator {
   id: InvestigatorId
   player: number
-  status: 'Joining' | 'Playing'
+  status: 'Joining' | 'Playing' | 'Defeated'
   space: string | null
   money: number
   damage: number
@@ -115,7 +126,7 @@ export interface AzathothGame {
   assets: Record<string, { card: number; owner: InvestigatorId; damage: number; horror: number; flipped: boolean }>
   monsters: Record<string, {
     card: number; space: string; damage: number
-    state: { tag: 'Ready' } | { tag: 'Engaged'; contents: InvestigatorId[] }
+    state: { tag: 'Ready' | 'Exhausted' } | { tag: 'Engaged'; contents: InvestigatorId[] }
   }>
   activatedMonsters?: number[]
   attackedMonsters?: number[]
@@ -144,6 +155,7 @@ export interface AzathothGame {
   monsterDeck?: number[]
   coreDrawPiles?: { headline: number[]; item: number[]; ally: number[]; spell: number[]; display: number[] }
   scenarioAnomalies?: { deck: number[]; setAside: number[] }
+  returnedAssets?: { conditions: number[]; starting: number[] }
   activeCard?: number | null
   revealedEvent?: number | null
   test?: {
@@ -310,7 +322,7 @@ export function resumeActionPreview(game: AzathothGame) {
   if (game.phase === 'EncounterPhase' && !game.encounter) {
     const id = game.players[0].investigator
     const investigator = id && game.investigators[id]
-    if (investigator) beginEncounter(game, investigator)
+    if (investigator && investigator.status === 'Playing') beginEncounter(game, investigator)
     return
   }
   if (game.phase !== 'ActionPhase') return
@@ -372,8 +384,9 @@ function placeMonster(game: AzathothGame, investigator: Investigator, card: numb
 
 function attack(game: AzathothGame, investigator: Investigator, card: number) {
   game.attackedMonsters!.push(card)
-  investigator.damage++
-  game.log.push('@' + investigator.id + ' suffers 1 damage from Robed Figure')
+  promptHarm(game, investigator, {
+    source: cardName(game.cards[card]), damage: 1, horror: 0, resume: 'monster-attacks',
+  }, 'damage')
 }
 
 function nextAttack(game: AzathothGame, investigator: Investigator) {
@@ -387,7 +400,105 @@ function nextAttack(game: AzathothGame, investigator: Investigator) {
     return
   }
   if (pending.length === 1) attack(game, investigator, pending[0].card)
-  beginEncounter(game, investigator)
+  else beginEncounter(game, investigator)
+}
+
+function harmCapacity(game: AzathothGame, card: number, stat: HarmStat) {
+  const def = coreCard(game, card)
+  if (!def) return 0
+  if (stat === 'damage') return 'health' in def ? def.health : 0
+  return 'sanity' in def ? def.sanity : 0
+}
+
+function promptHarm(game: AzathothGame, investigator: Investigator, plan: HarmPlan, stat: HarmStat) {
+  const options = investigator.assets.flatMap(card => {
+    const room = harmCapacity(game, card, stat) - game.assets[card][stat]
+    const most = Math.min(room, plan[stat])
+    return most > 0 ? [choice('CardLabel', card, { tag: 'AssignHarm', contents: { plan, stat, card, most } })] : []
+  })
+  if (!options.length) {
+    continueHarm(game, investigator, plan, stat)
+    return
+  }
+  ask(game, 'Assign ' + plan[stat] + ' ' + stat, [
+    choice('TextLabel', 'Suffer it yourself', { tag: 'ContinueHarm', contents: { plan, stat } }),
+    ...options,
+  ])
+}
+
+function assignHarm(
+  game: AzathothGame, investigator: Investigator, plan: HarmPlan, stat: HarmStat, card: number, most: number,
+) {
+  const assign = (amount: number): HarmPlan => stat === 'damage'
+    ? { ...plan, damageTo: [card, amount] }
+    : { ...plan, horrorTo: [card, amount] }
+  if (most === 1) {
+    continueHarm(game, investigator, assign(most), stat)
+    return
+  }
+  ask(game, 'How much ' + stat + ' does ' + cardName(game.cards[card]) + ' take?',
+    Array.from({ length: most }, (_, index) => {
+      const amount = most - index
+      return choice('AmountLabel', amount, { tag: 'ContinueHarm', contents: { plan: assign(amount), stat } })
+    }),
+  )
+}
+
+function continueHarm(game: AzathothGame, investigator: Investigator, plan: HarmPlan, stat: HarmStat) {
+  if (stat === 'damage') {
+    promptHarm(game, investigator, plan, 'horror')
+    return
+  }
+  if (plan.damageTo) game.assets[plan.damageTo[0]].damage += plan.damageTo[1]
+  if (plan.horrorTo) game.assets[plan.horrorTo[0]].horror += plan.horrorTo[1]
+  const hit = new Set([plan.damageTo?.[0], plan.horrorTo?.[0]].filter(card => card !== undefined))
+  for (const card of hit) {
+    const asset = game.assets[card]
+    const health = harmCapacity(game, card, 'damage')
+    const sanity = harmCapacity(game, card, 'horror')
+    if ((health > 0 && asset.damage >= health) || (sanity > 0 && asset.horror >= sanity)) {
+      game.log.push(cardName(game.cards[card]) + ' is discarded')
+      discardAsset(game, investigator, card)
+    }
+  }
+  const damage = plan.damage - (plan.damageTo?.[1] ?? 0)
+  const horror = plan.horror - (plan.horrorTo?.[1] ?? 0)
+  investigator.damage += damage
+  investigator.horror += horror
+  const suffered = [damage ? damage + ' damage' : '', horror ? horror + ' horror' : ''].filter(Boolean).join(' and ')
+  if (suffered) game.log.push('@' + investigator.id + ' suffers ' + suffered + ' from ' + plan.source)
+  const definition = investigatorDefs[investigator.id]
+  if (investigator.damage >= definition.health || investigator.horror >= definition.sanity) {
+    defeatInvestigator(game, investigator)
+    return
+  }
+  const assignedHorror = plan.horrorTo?.[0]
+  if (assignedHorror !== undefined && investigator.assets.includes(assignedHorror) && game.cards[assignedHorror] === 'token-of-faith') {
+    investigator.horror = Math.max(0, investigator.horror - 1)
+  }
+  if (plan.resume === 'monster-attacks') nextAttack(game, investigator)
+  else advanceEncounter(game, investigator)
+}
+
+function defeatInvestigator(game: AzathothGame, investigator: Investigator) {
+  for (const enemy of Object.values(game.monsters)) {
+    if (enemy.state.tag === 'Engaged' && enemy.state.contents.includes(investigator.id)) enemy.state = { tag: 'Exhausted' }
+  }
+  for (const card of investigator.assets) discardAsset(game, investigator, card)
+  investigator.status = 'Defeated'
+  investigator.space = null
+  investigator.money = 0
+  investigator.clues = 0
+  investigator.remnants = 0
+  investigator.focus = {}
+  investigator.delayed = false
+  investigator.active = false
+  game.sheetDoom++
+  game.turn = null
+  clearEncounter(game)
+  game.status = 'Preview complete'
+  game.log.push(investigatorDefs[investigator.id].name + ' is defeated')
+  game.log.push('Investigator replacement is pending migration.')
 }
 
 function beginEncounter(game: AzathothGame, investigator: Investigator) {
@@ -448,6 +559,14 @@ function beginEncounter(game: AzathothGame, investigator: Investigator) {
 
 function finishEncounter(game: AzathothGame) {
   game.turn = null
+  clearEncounter(game)
+  game.phase = 'MythosPhase'
+  game.phasesEntered.push('MythosPhase')
+  game.status = 'Preview complete'
+  game.log.push('Encounter phase complete. Mythos is pending migration.')
+}
+
+function clearEncounter(game: AzathothGame) {
   if (game.encounter) {
     const deck = game.encounter.deck
     const decks = prepareEncounterDecks(game)
@@ -473,10 +592,6 @@ function finishEncounter(game: AzathothGame) {
   game.encounterTestSuccesses = undefined
   game.encounterPurchases = undefined
   game.test = null
-  game.phase = 'MythosPhase'
-  game.phasesEntered.push('MythosPhase')
-  game.status = 'Preview complete'
-  game.log.push('Encounter phase complete. Mythos is pending migration.')
 }
 
 function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
@@ -498,6 +613,12 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
     case 'recover':
     case 'recover-both':
       promptRecovery(game, investigator, effect)
+      break
+    case 'harm':
+      promptHarm(game, investigator, {
+        source: cardName(game.cards[game.encounter!.card]),
+        damage: effect.damage, horror: effect.horror, resume: 'encounter',
+      }, 'damage')
       break
     case 'gain': {
       const amount = effect.amount === 'successes' ? game.encounterTestSuccesses ?? 0 : effect.amount
@@ -771,6 +892,14 @@ function askForRerolls(game: AzathothGame, investigator: Investigator) {
 function discardAsset(game: AzathothGame, investigator: Investigator, card: number) {
   investigator.assets = investigator.assets.filter(id => id !== card)
   delete game.assets[card]
+  const def = coreCard(game, card)
+  if (game.coreDrawPiles && def && def.deck !== 'headline') {
+    game.coreDrawPiles[def.deck].push(card)
+  } else {
+    game.returnedAssets ??= { conditions: [], starting: [] }
+    const pile = game.cards[card] === 'blessed' ? game.returnedAssets.conditions : game.returnedAssets.starting
+    pile.unshift(card)
+  }
 }
 
 function resolveEncounterTest(game: AzathothGame, investigator: Investigator) {
@@ -983,7 +1112,14 @@ function dispatch(game: AzathothGame, command: Command) {
     }
     case 'MonsterAttacks':
       attack(game, investigator, command.contents)
-      nextAttack(game, investigator)
+      break
+    case 'AssignHarm': {
+      const { plan, stat, card, most } = command.contents
+      assignHarm(game, investigator, plan, stat, card, most)
+      break
+    }
+    case 'ContinueHarm':
+      continueHarm(game, investigator, command.contents.plan, command.contents.stat)
       break
     case 'ResolveEncounter':
       nextEncounterEffect(game, investigator)
@@ -1097,7 +1233,8 @@ export function azathothView(state: AzathothGame) {
     monster: state.monsterDeck ?? [], headline: state.coreDrawPiles?.headline ?? [], headlineDiscard: [],
     item: state.coreDrawPiles?.item ?? [], ally: state.coreDrawPiles?.ally ?? [], spell: state.coreDrawPiles?.spell ?? [],
     display: state.coreDrawPiles?.display ?? [], anomaly: state.scenarioAnomalies?.deck ?? [],
-    terror: [], special: [], starting: [], conditions: [], archive: [], investigation: [],
+    terror: [], special: [], starting: state.returnedAssets?.starting ?? [],
+    conditions: state.returnedAssets?.conditions ?? [], archive: [], investigation: [],
     setAside: state.scenarioAnomalies?.setAside ?? [], removed: [],
   }
   return {

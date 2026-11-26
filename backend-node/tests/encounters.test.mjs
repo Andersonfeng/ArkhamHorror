@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { answerAzathoth, azathothView, newAzathothGame } from '../src/azathoth.ts'
+import { azathothEvents } from '../src/azathoth-events.ts'
+import { eventEncounterRules } from '../src/encounters.ts'
 
 function choose(game, tag, contents) {
   const index = game.questions[1].choices.findIndex(choice =>
@@ -328,4 +330,74 @@ test('event 20 recovery chooses one eligible ally for both health and sanity', (
   assert.equal(investigator.damage, 1)
   assert.equal(investigator.horror, 2)
   assert.equal(investigator.clues, 1)
+})
+
+function holdCard(game, investigator, code, pile) {
+  const id = game.coreDrawPiles[pile].find(id => game.cards[id] === code)
+  assert.ok(id, code)
+  game.coreDrawPiles[pile] = game.coreDrawPiles[pile].filter(card => card !== id)
+  investigator.assets.push(id)
+  game.assets[id] = { card: id, owner: investigator.id, damage: 0, horror: 0, flipped: false }
+  return id
+}
+
+test('event 14 assigns failed-test horror to one ally and returns a defeated ally to the deck', () => {
+  let game = eventEncounter('aoa-event-14', 'unvisited-isle')
+  const investigator = game.investigators['agnes-baker']
+  const ally = holdCard(game, investigator, 'sachiko-higa', 'ally')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 1 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(game.questions[1].prompt, 'Assign 1 horror')
+  assert.equal(game.assets[ally].horror, 0)
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'AssignHarm', ally)
+  assert.equal(game.investigators['agnes-baker'].horror, 0)
+  assert.equal(game.assets[ally], undefined)
+  assert.equal(game.coreDrawPiles.ally.at(-1), ally)
+  assert.equal(game.phase, 'MythosPhase')
+})
+
+test('each of the 24 events maps all three printed neighborhood location branches', () => {
+  const { board } = newAzathothGame(1, '0')
+  assert.equal(Object.keys(azathothEvents).length, 24)
+  for (const [code, { neighborhood }] of Object.entries(azathothEvents)) {
+    assert.deepEqual(Object.keys(eventEncounterRules[code]).sort(), [...board.neighborhoods[neighborhood].spaces].sort(), code)
+  }
+})
+
+test('a monster attack can be absorbed by an ally before the encounter phase', () => {
+  const game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'agnes-baker')
+  choose(game, 'GainStartingPossession')
+  for (let i = 0; i < 3; i++) choose(game, 'ClearActiveCard')
+  const investigator = game.investigators['agnes-baker']
+  const ally = holdCard(game, investigator, 'sachiko-higa', 'ally')
+  const enemy = Object.values(game.monsters)[0]
+  enemy.space = investigator.space
+  enemy.state = { tag: 'Engaged', contents: [investigator.id] }
+  game.monsters = { [enemy.card]: enemy }
+  choose(game, 'EndTurn')
+  assert.equal(game.questions[1].prompt, 'Assign 1 damage')
+  choose(game, 'AssignHarm', ally)
+  assert.equal(game.assets[ally].damage, 1)
+  assert.equal(investigator.damage, 0)
+  assert.equal(game.phase, 'MythosPhase')
+})
+
+test('investigator defeat clears assets and engagement and adds doom without declaring a loss', () => {
+  const game = eventEncounter('aoa-event-14', 'unvisited-isle')
+  const investigator = game.investigators['agnes-baker']
+  investigator.horror = 5
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 1 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(investigator.status, 'Defeated')
+  assert.equal(investigator.space, null)
+  assert.equal(investigator.assets.length, 0)
+  assert.equal(game.sheetDoom, 1)
+  assert.equal(game.encounter, null)
+  assert.equal(game.status, 'Preview complete')
 })

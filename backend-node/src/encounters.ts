@@ -21,6 +21,8 @@ export type EncounterEffect =
   | { kind: 'doom-here'; amount: number }
   | { kind: 'spawn-monster'; at: 'here' | 'unstable' }
   | { kind: 'cursed' }
+  | { kind: 'discard-or-harm'; assetType: 'item' | 'spell'; card?: number; damage: number; horror: number }
+  | { kind: 'move-to-unstable' | 'wild-animal' }
 
 const clue: EncounterEffect = { kind: 'neighborhood-clue' }
 const gain = (resource: 'money' | 'remnants', amount: number | 'successes'): EncounterEffect => ({ kind: 'gain', resource, amount })

@@ -544,6 +544,68 @@ test('an empty headline deck places doom on the scenario sheet', () => {
   assert.equal(game.headline, undefined)
 })
 
+test('Big City Burglars Busted discards only the named item before asking about the next one', () => {
+  const game = startMythos('ReadHeadlineToken')
+  const headline = putHeadlineOnTop(game, 'big-city-burglars-busted')
+  const investigator = game.investigators['agnes-baker']
+  const first = investigator.assets.find(card => game.cards[card] === 'heirloom-of-hyperborea')
+  const second = holdCard(game, investigator, 'shotgun', game.coreDrawPiles.item.some(id => game.cards[id] === 'shotgun') ? 'item' : 'display')
+  choose(game, 'ResolveMythosToken')
+  assert.match(game.questions[1].prompt, /Heirloom of Hyperborea/)
+  choose(game, 'DiscardHeadlineAsset', ['Discard Heirloom of Hyperborea', [first]])
+  assert.equal(game.assets[first], undefined)
+  assert.equal(game.assets[second].owner, investigator.id)
+  assert.match(game.questions[1].prompt, /Shotgun/)
+  choose(game, 'ResolveHeadlineSplit')
+  assert.equal(investigator.damage, 1)
+  assert.deepEqual(game.headlineDiscard, [headline])
+})
+
+test('a previously revealed Magician headline moves the investigator without drawing another headline', () => {
+  const game = startMythos('ReadHeadlineToken')
+  const headline = putHeadlineOnTop(game, 'magician-vanishes-rabbit-self')
+  game.coreDrawPiles.headline.shift()
+  const deck = [...game.coreDrawPiles.headline]
+  const investigator = game.investigators['agnes-baker']
+  const oldSpace = investigator.space
+  const card = putMonsterOnBottom(game, 'robed-figure')
+  game.monsterDeck.pop()
+  game.monsters[card] = { card, space: oldSpace, damage: 0, state: { tag: 'Engaged', contents: [investigator.id] } }
+  game.pendingMythos = 'headline:magician-vanishes-rabbit-self'
+  game.status = 'Preview complete'
+  game.questions = {}
+  game.activeToken = null
+  game.activeCard = headline
+  game.headline = { card: headline, asked: false }
+  resumeActionPreview(game)
+  choose(game, 'ResumeRevealedHeadline')
+  assert.equal(investigator.space, azathothView(game).unstable[0])
+  assert.equal(game.monsters[card].space, oldSpace)
+  assert.equal(game.monsters[card].state.tag, 'Ready')
+  assert.deepEqual(game.coreDrawPiles.headline, deck)
+  assert.deepEqual(game.headlineDiscard, [headline])
+})
+
+test('Wild Animal Attacks assigns the remaining monster health as harm before defeating it', () => {
+  let game = startMythos('ReadHeadlineToken')
+  const headline = putHeadlineOnTop(game, 'wild-animal-attacks-spike')
+  const card = putMonsterOnBottom(game, 'abyssal-servant')
+  game.monsterDeck.pop()
+  game.monsters[card] = { card, space: 'train-station', damage: 2, state: { tag: 'Ready' } }
+  const investigator = game.investigators['agnes-baker']
+  const ally = holdCard(game, investigator, 'sachiko-higa', 'ally')
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.questions[1].prompt, 'Assign 2 damage')
+  choose(game, 'AssignHarm', ally)
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ContinueHarm', 1)
+  assert.equal(game.assets[ally].damage, 1)
+  assert.equal(game.investigators['agnes-baker'].damage, 1)
+  assert.equal(game.monsters[card], undefined)
+  assert.equal(game.monsterDeck[0], card)
+  assert.deepEqual(game.headlineDiscard, [headline])
+})
+
 test('scenario Reckoning places Cultist doom in an adjacent location when on a street', () => {
   const game = startMythos('ReckoningToken')
   const cultist = Number(Object.keys(game.cards).find(id => game.cards[id] === 'robed-figure'))

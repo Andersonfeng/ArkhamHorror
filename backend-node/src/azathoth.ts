@@ -61,6 +61,7 @@ interface HarmPlan {
   damageTo?: [number, number]
   horrorTo?: [number, number]
   resume: 'monster-attacks' | 'encounter'
+  defeatMonster?: number
 }
 type Command =
   | { tag: 'SelectInvestigator'; contents: InvestigatorId }
@@ -94,8 +95,10 @@ type Command =
   | { tag: 'PlaceDoomInOrder'; contents: string[] }
   | { tag: 'PlaceMonster'; contents: [number, string] }
   | { tag: 'ContinueMonsterActivation' }
-  | { tag: 'FinishHeadline' | 'AdvanceCardEffect' }
+  | { tag: 'FinishHeadline' | 'ResumeRevealedHeadline' | 'AdvanceCardEffect' }
   | { tag: 'ResolveHeadlineSplit'; contents: [number, number] }
+  | { tag: 'DiscardHeadlineAsset' | 'ChooseWildAnimal'; contents: number }
+  | { tag: 'ChooseHeadlineDiscard' }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -362,6 +365,14 @@ function eventDeckForDraw(game: AzathothGame) {
 
 export function resumeActionPreview(game: AzathothGame) {
   if (game.status !== 'Preview complete') return
+  if (game.phase === 'MythosPhase' && game.headline && game.pendingMythos?.startsWith('headline:') &&
+    revealedHeadlineEffects(game) !== undefined) {
+    game.status = 'InProgress'
+    ask(game, 'Continue reading the revealed headline', [
+      choice('DoneLabel', 'Continue', { tag: 'ResumeRevealedHeadline' }),
+    ])
+    return
+  }
   if (game.phase === 'MythosPhase' && game.pendingMythos === 'ReadHeadlineToken' && game.coreDrawPiles) {
     game.status = 'InProgress'
     ask(game, 'Continue reading the headline', [
@@ -589,12 +600,14 @@ function continueHarm(game: AzathothGame, investigator: Investigator, plan: Harm
   const definition = investigatorDefs[investigator.id]
   if (investigator.damage >= definition.health || investigator.horror >= definition.sanity) {
     defeatInvestigator(game, investigator)
+    if (plan.defeatMonster !== undefined) discardMonster(game, plan.defeatMonster)
     return
   }
   const assignedHorror = plan.horrorTo?.[0]
   if (assignedHorror !== undefined && investigator.assets.includes(assignedHorror) && game.cards[assignedHorror] === 'token-of-faith') {
     investigator.horror = Math.max(0, investigator.horror - 1)
   }
+  if (plan.defeatMonster !== undefined) discardMonster(game, plan.defeatMonster)
   if (plan.resume === 'monster-attacks') nextAttack(game, investigator)
   else advanceEncounter(game, investigator)
 }
@@ -816,22 +829,39 @@ function readHeadline(game: AzathothGame) {
   game.activeCard = drawn.card
   game.headline = { card: drawn.card, asked: false }
   game.log.push('Headline: ' + cardName(game.cards[drawn.card]))
+  resolveRevealedHeadline(game)
+}
+
+function revealedHeadlineEffects(game: AzathothGame) {
+  if (!game.headline) return undefined
   const id = game.players[0].investigator
   const investigator = id && game.investigators[id]
   if (!investigator) throw new Error('A headline requires an investigator')
   const location = game.board.spaces[investigator.space ?? '']
   const neighborhood = location?.neighborhood ? game.board.neighborhoods[location.neighborhood] : undefined
-  const effects = headlineEffects(game.cards[drawn.card], {
+  return headlineEffects(game.cards[game.headline.card], {
     doom: location?.doom ?? 0,
     neighborhoodMonsters: Object.values(game.monsters).filter(enemy => neighborhood?.spaces.includes(enemy.space)).length,
     neighborhoodClues: neighborhood?.clues ?? 0,
     clues: investigator.clues,
+    items: investigator.assets.filter(card => matchesAssetType(game, card, 'item')),
+    spellCount: investigator.assets.filter(card => matchesAssetType(game, card, 'spell')).length,
   })
+}
+
+function resolveRevealedHeadline(game: AzathothGame) {
+  if (!game.headline) throw new Error('A revealed headline is required')
+  const card = game.headline.card
+  const effects = revealedHeadlineEffects(game)
   if (effects === undefined) {
-    pauseMythos(game, cardName(game.cards[drawn.card]) + ' headline effect is pending migration.',
-      'headline:' + game.cards[drawn.card])
+    pauseMythos(game, cardName(game.cards[card]) + ' headline effect is pending migration.',
+      'headline:' + game.cards[card])
     return
   }
+  const id = game.players[0].investigator
+  const investigator = id && game.investigators[id]
+  if (!investigator) throw new Error('A headline requires an investigator')
+  game.pendingMythos = undefined
   game.encounterEffects = effects
   nextEncounterEffect(game, investigator)
 }
@@ -943,6 +973,53 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
     case 'harm':
       applyCardHarm(game, investigator, effect.damage, effect.horror)
       break
+    case 'discard-or-harm': {
+      if (effect.card !== undefined && !investigator.assets.includes(effect.card)) {
+        advanceEncounter(game, investigator)
+        break
+      }
+      const candidates = headlineDiscardCandidates(game, investigator, effect)
+      if (!candidates.length) {
+        applyCardHarm(game, investigator, effect.damage, effect.horror)
+        break
+      }
+      const damage = effect.damage > 0
+      const decline = 'Suffer ' + (damage ? effect.damage + ' damage' : effect.horror + ' horror')
+      const name = effect.card === undefined ? null : cardName(game.cards[effect.card])
+      ask(game, name ? 'Big City Burglars Busted: ' + name : 'Choose one', [
+        ...(effect.card === undefined ? [] : [
+          choice('CardsLabel', ['Discard ' + name, [effect.card]], { tag: 'DiscardHeadlineAsset', contents: effect.card }),
+        ]),
+        choice('TextLabel', decline, { tag: 'ResolveHeadlineSplit', contents: [effect.damage, effect.horror] }),
+        ...(effect.card === undefined ? [
+          choice('TextLabel', 'Discard one ' + effect.assetType, { tag: 'ChooseHeadlineDiscard' }),
+        ] : []),
+      ])
+      break
+    }
+    case 'move-to-unstable': {
+      const space = unstableSpace(game)
+      if (game.board.spaces[space]) {
+        for (const monster of Object.values(game.monsters)) {
+          if (monster.state.tag === 'Engaged' && monster.state.contents.includes(investigator.id)) {
+            monster.state = { tag: 'Ready' }
+          }
+        }
+        investigator.space = space
+        for (const monster of Object.values(game.monsters)) engageOnArrival(game, investigator, monster.card)
+      }
+      advanceEncounter(game, investigator)
+      break
+    }
+    case 'wild-animal': {
+      const monsters = Object.values(game.monsters)
+      if (!monsters.length) advanceEncounter(game, investigator)
+      else if (monsters.length === 1) resolveWildAnimal(game, investigator, monsters[0].card)
+      else ask(game, 'Choose a non-epic monster', monsters.map(monster =>
+        choice('MonsterLabel', monster.card, { tag: 'ChooseWildAnimal', contents: monster.card }),
+      ))
+      break
+    }
     case 'test-harm': {
       const harm = Math.max(0, effect.amount - (game.encounterTestSuccesses ?? 0))
       applyCardHarm(game, investigator, effect.stat === 'damage' ? harm : 0, effect.stat === 'horror' ? harm : 0)
@@ -1040,14 +1117,50 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
   }
 }
 
-function applyCardHarm(game: AzathothGame, investigator: Investigator, damage: number, horror: number) {
+function applyCardHarm(game: AzathothGame, investigator: Investigator, damage: number, horror: number, defeatMonster?: number) {
   if (damage === 0 && horror === 0) {
+    if (defeatMonster !== undefined) discardMonster(game, defeatMonster)
     advanceEncounter(game, investigator)
     return
   }
   const card = game.headline?.card ?? game.encounter?.card
   if (card === undefined) throw new Error('No source for card harm')
-  promptHarm(game, investigator, { source: cardName(game.cards[card]), damage, horror, resume: 'encounter' }, 'damage')
+  promptHarm(game, investigator, {
+    source: cardName(game.cards[card]), damage, horror, resume: 'encounter', defeatMonster,
+  }, 'damage')
+}
+
+function matchesAssetType(game: AzathothGame, card: number, type: 'item' | 'spell') {
+  const code = game.cards[card]
+  const def = coreCard(game, card)
+  if (def) return def.deck === type
+  return type === 'spell' ? code === 'storm-of-spirits'
+    : ['gabriel', 'wrench', 'ace-of-swords', 'heirloom-of-hyperborea'].includes(code)
+}
+
+function headlineDiscardCandidates(
+  game: AzathothGame, investigator: Investigator, effect: Extract<EncounterEffect, { kind: 'discard-or-harm' }>,
+) {
+  return investigator.assets.filter(card => effect.card === undefined
+    ? matchesAssetType(game, card, effect.assetType) : card === effect.card)
+}
+
+function discardHeadlineAsset(game: AzathothGame, investigator: Investigator, card: number) {
+  discardAsset(game, investigator, card)
+  advanceEncounter(game, investigator)
+}
+
+function resolveWildAnimal(game: AzathothGame, investigator: Investigator, card: number) {
+  const monster = game.monsters[card]
+  const hp = monsterDefinition(game.cards[card]).health
+  applyCardHarm(game, investigator, Math.max(0, hp - monster.damage), 0, card)
+}
+
+function discardMonster(game: AzathothGame, card: number) {
+  delete game.monsters[card]
+  game.monsterDeck ??= []
+  game.monsterDeck.unshift(card)
+  game.log.push(cardName(game.cards[card]) + ' is defeated')
 }
 
 type Acquisition = Extract<EncounterEffect, { kind: 'acquire' }>
@@ -1547,11 +1660,30 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'ResolveHeadlineSplit':
       applyCardHarm(game, investigator, ...command.contents)
       break
+    case 'ChooseHeadlineDiscard': {
+      const effect = game.encounterEffects?.[0]
+      if (effect?.kind !== 'discard-or-harm') throw new Error('No headline discard')
+      const candidates = headlineDiscardCandidates(game, investigator, effect)
+      if (candidates.length === 1) discardHeadlineAsset(game, investigator, candidates[0])
+      else ask(game, 'Choose a card to discard', candidates.map(card =>
+        choice('CardLabel', card, { tag: 'DiscardHeadlineAsset', contents: card }),
+      ))
+      break
+    }
+    case 'DiscardHeadlineAsset':
+      discardHeadlineAsset(game, investigator, command.contents)
+      break
+    case 'ChooseWildAnimal':
+      resolveWildAnimal(game, investigator, command.contents)
+      break
     case 'AdvanceCardEffect':
       advanceEncounter(game, investigator)
       break
     case 'FinishHeadline':
       discardHeadline(game)
+      break
+    case 'ResumeRevealedHeadline':
+      resolveRevealedHeadline(game)
       break
     case 'ResolveEncounter':
       nextEncounterEffect(game, investigator)

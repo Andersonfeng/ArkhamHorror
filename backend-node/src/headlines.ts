@@ -5,6 +5,8 @@ interface HeadlineFacts {
   neighborhoodMonsters: number
   neighborhoodClues: number
   clues: number
+  items: number[]
+  spellCount: number
 }
 
 const harm = (damage: number, horror: number): EncounterEffect => ({ kind: 'harm', damage, horror })
@@ -33,6 +35,8 @@ export function headlineEffects(code: string, facts: HeadlineFacts): EncounterEf
           { label: 'Discard the clue', cost: { kind: 'clues', amount: 1 }, effects: [] },
         ],
       }))
+    case 'big-city-burglars-busted':
+      return facts.items.map(card => ({ kind: 'discard-or-harm', assetType: 'item', card, damage: 1, horror: 0 }))
     case 'break-in-at-historical-society':
       return [choice('Suffer two damage and two horror', harm(2, 2), 'Place one doom in your space', doom(1))]
     case 'church-leaders-bless-city': return [graded('Will', [monsterHere], [bless, monsterHere], [bless])]
@@ -47,6 +51,7 @@ export function headlineEffects(code: string, facts: HeadlineFacts): EncounterEf
     case 'foul-footprints-found': return [graded('Will', [monsterUnstable], [remnant, monsterUnstable], [remnant])]
     case 'its-curtains-for-arkham':
       return [choice('Suffer three horror', harm(0, 3), 'Place two doom in your space', doom(2))]
+    case 'magician-vanishes-rabbit-self': return [{ kind: 'move-to-unstable' }]
     case 'masked-man-mystery': return [] // The current engine is solo, so there is no other investigator to choose.
     case 'miskatonic-museum-mystery': return [graded('Will', [curse], [curio, curse], [curio])]
     case 'mysticism-malfeasance': return [{ kind: 'test', skill: 'Will', modifier: -1, onFail: [doom(1)] }]
@@ -57,10 +62,14 @@ export function headlineEffects(code: string, facts: HeadlineFacts): EncounterEf
     case 'police-do-your-jobs':
       return Array.from({ length: facts.neighborhoodClues }, () =>
         choice('Suffer one damage', harm(1, 0), 'Suffer one horror', harm(0, 1)))
+    case 'purse-snatchers-pursued': return [{ kind: 'discard-or-harm', assetType: 'item', damage: 2, horror: 0 }]
+    case 'starstruck-scientists-stumped':
+      return Array.from({ length: facts.spellCount }, () => ({ kind: 'discard-or-harm', assetType: 'spell', damage: 0, horror: 1 }))
     case 'symposium-snafu': return facts.clues > 0 ? [curse] : []
     case 'unexplained-sightings-near-river': return [harm(facts.doom, 0)]
     case 'unscheduled-parade-shuts-down-main-st': return [harm(0, facts.neighborhoodMonsters)]
     case 'why-even-go-on-anymore': return [{ kind: 'split-rolled-harm' }]
+    case 'wild-animal-attacks-spike': return [{ kind: 'wild-animal' }]
     default: return undefined
   }
 }

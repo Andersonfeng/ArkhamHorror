@@ -1,5 +1,5 @@
 export type Skill = 'Lore' | 'Influence' | 'Observation' | 'Strength' | 'Will'
-export type EncounterCost = { kind: 'money' | 'remnants' | 'clues'; amount: number } | { kind: 'delay' }
+export type EncounterCost = { kind: 'money' | 'remnants' | 'clues'; amount: number } | { kind: 'delay' } | { kind: 'dark-pact' }
 
 export type EncounterEffect =
   | { kind: 'recover'; harm: 'damage' | 'horror'; amount: number; selfOnly?: boolean }

@@ -108,7 +108,21 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Two Core Set Dark Pact headlines", "Shared trigger parity and expansion headlines"]
+    "remaining": ["Shared trigger parity and expansion headlines"]
+  },
+  "backend/ah3e/library/AH3e/Content/Conditions.hs": {
+    "ts": ["backend-node/src/dark-pacts.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Expansion conditions and general condition interactions"]
+  },
+  "backend/ah3e/library/AH3e/Content/ConditionBehaviors.hs": {
+    "ts": ["backend-node/src/dark-pacts.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Multiplayer targeting, replacements, full condition hooks and expansion conditions"]
   },
   "backend/ah3e/library/AH3e/Engine/Test.hs": {
     "ts": ["backend-node/src/azathoth.ts", "backend-node/src/encounters.ts"],

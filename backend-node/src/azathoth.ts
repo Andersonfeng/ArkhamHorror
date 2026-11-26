@@ -10,6 +10,7 @@ import { submitChoice } from './game-queue.ts'
 import { drawBottom, drawTop, shuffleIntoTopTwo } from './game-deck.ts'
 import { investigatorDefs } from './investigators.ts'
 import { headlineEffects, rumorReckoning } from './headlines.ts'
+import { darkPacts, isDarkPact, type DarkPactCode } from './dark-pacts.ts'
 
 export const azathothCode = 'approach-of-azathoth'
 export const azathothPreview = 'TypeScript preview · Solo Standard with partial Mythos resolution'
@@ -32,7 +33,7 @@ const cards = {
   'northside-05': ['Northside 5/8', null],
   blessed: ['Blessed / Cursed', 'conditions/blessed'],
 } as const
-type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode | CoreDrawCode
+type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode | CoreDrawCode | DarkPactCode
 type AnomalyCode = `temporal-fissure-${string}`
 const anomalyCodes = Array.from({ length: 12 }, (_, index): AnomalyCode =>
   `temporal-fissure-${String(index + 1).padStart(2, '0')}`,
@@ -50,7 +51,7 @@ interface MoveState {
 }
 type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' }
 type HarmStat = 'damage' | 'horror'
-type ReckoningSource = { tag: 'SourceScenario' } | { tag: 'SourceHeadline'; contents: number }
+type ReckoningSource = { tag: 'SourceScenario' } | { tag: 'SourceHeadline' | 'SourceCard'; contents: number }
 const mythosLabels: Record<string, string> = {
   SpreadDoomToken: 'Spread doom', SpawnMonsterToken: 'Spawn monster', ReadHeadlineToken: 'Read headline',
   SpawnClueToken: 'Spawn clue', GateBurstToken: 'Gate burst', ReckoningToken: 'Reckoning', BlankToken: 'Blank',
@@ -61,7 +62,7 @@ interface HarmPlan {
   horror: number
   damageTo?: [number, number]
   horrorTo?: [number, number]
-  resume: 'monster-attacks' | 'encounter'
+  resume: 'monster-attacks' | 'encounter' | 'queue'
   defeatMonster?: number
 }
 type Command =
@@ -100,6 +101,9 @@ type Command =
   | { tag: 'ChooseReckoning'; contents: ReckoningSource[] }
   | { tag: 'ResolveReckoning'; contents: ReckoningSource }
   | { tag: 'DiscardRumor' | 'PayToDiscardRumor' | 'KeepRumor' }
+  | { tag: 'DiscardPact' | 'PactAllianceAttacks' | 'PactAttack'; contents: number }
+  | { tag: 'PactSpawn'; contents: string }
+  | { tag: 'PactDiscardClue'; contents: { card: number; remaining: number; sheet: boolean } }
   | { tag: 'ResolveHeadlineSplit'; contents: [number, number] }
   | { tag: 'DiscardHeadlineAsset' | 'ChooseWildAnimal'; contents: number }
   | { tag: 'ChooseHeadlineDiscard' }
@@ -110,7 +114,7 @@ type Question = { prompt: string; choices: Choice[] }
 interface Investigator {
   id: InvestigatorId
   player: number
-  status: 'Joining' | 'Playing' | 'Defeated'
+  status: 'Joining' | 'Playing' | 'Defeated' | 'Devoured'
   space: string | null
   money: number
   damage: number
@@ -182,6 +186,7 @@ export interface AzathothGame {
   coreDrawPiles?: { headline: number[]; item: number[]; ally: number[]; spell: number[]; display: number[] }
   scenarioAnomalies?: { deck: number[]; setAside: number[] }
   returnedAssets?: { conditions: number[]; starting: number[] }
+  baseConditionsReady?: boolean
   activeCard?: number | null
   revealedEvent?: number | null
   test?: {
@@ -200,6 +205,7 @@ export const azathothCardArt = Object.fromEntries(
     ...Object.keys(azathothMonsters).map(code => [code, 'monsters/' + code]),
     ...Object.entries(coreDrawCards).map(([code, def]) => [code, def.art]),
     ...anomalyCodes.map(code => [code, 'anomalies/' + code]),
+    ...Object.keys(darkPacts).map(code => [code, 'conditions/' + code]),
   ],
 )
 
@@ -244,6 +250,7 @@ export function newAzathothGame(player: number, seed = String(randomInt(0, 2 ** 
   for (const code of Object.keys(coreDrawCards).sort() as CoreDrawCode[]) {
     drawPiles[coreDrawCards[code].deck].push(addCard(game, code))
   }
+  prepareConditions(game)
   game.scenarioAnomalies = { deck: [], setAside: anomalyCodes.map(code => addCard(game, code)) }
   prepareEncounterDecks(game)
   const events = shuffleCards(game.seed!, (Object.keys(azathothEvents) as EventCode[]).map(code => addCard(game, code)))
@@ -308,7 +315,49 @@ function cardName(code: CardCode | AnomalyCode) {
   if (Object.hasOwn(azathothMonsters, code)) return azathothMonsters[code as AzathothMonsterCode].name
   if (Object.hasOwn(coreDrawCards, code)) return coreDrawCards[code as CoreDrawCode].name
   if (anomalyCodes.includes(code as AnomalyCode)) return 'Temporal Fissure'
+  if (isDarkPact(code)) return 'Dark Pact (' + darkPacts[code] + ')'
   return cards[code as keyof typeof cards][0]
+}
+
+function prepareConditions(game: AzathothGame) {
+  game.returnedAssets ??= { conditions: [], starting: [] }
+  if (!game.baseConditionsReady) {
+    const defined: CardCode[] = ['blessed', ...Object.keys(darkPacts).sort() as DarkPactCode[]]
+    const existing = new Set(Object.values(game.cards))
+    for (const code of defined) {
+      if (!existing.has(code)) game.returnedAssets.conditions.push(addCard(game, code))
+    }
+    game.baseConditionsReady = true
+  }
+  return game.returnedAssets.conditions
+}
+
+function gainCondition(game: AzathothGame, investigator: Investigator, kind: 'blessed' | 'cursed' | 'dark-pact') {
+  const condition = investigateCondition(game, investigator, kind === 'dark-pact')
+  if (condition !== undefined) {
+    if (kind !== 'dark-pact' && game.assets[condition].flipped !== (kind === 'cursed')) {
+      discardAsset(game, investigator, condition)
+    }
+    return
+  }
+  const pile = prepareConditions(game)
+  const options = pile.filter(id => kind === 'dark-pact' ? isDarkPact(game.cards[id]) : game.cards[id] === 'blessed')
+  if (!options.length) {
+    game.log.push('No copies of ' + kind.toUpperCase() + ' remain')
+    return
+  }
+  const draw = drawInt(game.seed ?? String(randomInt(0, 2 ** 30 + 1)), 0, options.length - 1)
+  game.seed = draw.seed
+  const card = options[draw.value]
+  pile.splice(pile.indexOf(card), 1)
+  attachAsset(game, investigator, card)
+  game.assets[card].flipped = kind === 'cursed'
+}
+
+function investigateCondition(game: AzathothGame, investigator: Investigator, pact: boolean) {
+  return investigator.assets.find(id => pact
+    ? isDarkPact(game.cards[id]) && !game.assets[id].flipped
+    : game.cards[id] === 'blessed')
 }
 
 function unstableSpace(game: AzathothGame) {
@@ -615,15 +664,15 @@ function continueHarm(game: AzathothGame, investigator: Investigator, plan: Harm
   }
   if (plan.defeatMonster !== undefined) discardMonster(game, plan.defeatMonster)
   if (plan.resume === 'monster-attacks') nextAttack(game, investigator)
-  else advanceEncounter(game, investigator)
+  else if (plan.resume === 'encounter') advanceEncounter(game, investigator)
 }
 
-function defeatInvestigator(game: AzathothGame, investigator: Investigator) {
+function defeatInvestigator(game: AzathothGame, investigator: Investigator, status: 'Defeated' | 'Devoured' = 'Defeated') {
   for (const enemy of Object.values(game.monsters)) {
     if (enemy.state.tag === 'Engaged' && enemy.state.contents.includes(investigator.id)) enemy.state = { tag: 'Exhausted' }
   }
   for (const card of investigator.assets) discardAsset(game, investigator, card)
-  investigator.status = 'Defeated'
+  investigator.status = status
   investigator.space = null
   investigator.money = 0
   investigator.clues = 0
@@ -636,7 +685,7 @@ function defeatInvestigator(game: AzathothGame, investigator: Investigator) {
   if (game.headline) discardHeadline(game)
   clearEncounter(game)
   game.status = 'Preview complete'
-  game.log.push(investigatorDefs[investigator.id].name + ' is defeated')
+  game.log.push(investigatorDefs[investigator.id].name + ' is ' + status.toLowerCase())
   game.log.push('Investigator replacement is pending migration.')
 }
 
@@ -774,6 +823,12 @@ function resolveMythosToken(game: AzathothGame, token: string) {
       if (game.rumor && rumorReckoning(game.cards[game.rumor.card])) {
         sources.push({ tag: 'SourceHeadline', contents: game.rumor.card })
       }
+      const investigator = game.players[0].investigator
+      if (investigator) {
+        for (const card of game.investigators[investigator]?.assets ?? []) {
+          if (isDarkPact(game.cards[card])) sources.push({ tag: 'SourceCard', contents: card })
+        }
+      }
       chooseReckoning(game, sources)
       return
     }
@@ -900,7 +955,8 @@ function discardRumor(game: AzathothGame) {
 }
 
 function chooseReckoning(game: AzathothGame, sources: ReckoningSource[]) {
-  const available = sources.filter(source => source.tag === 'SourceScenario' || source.contents === game.rumor?.card)
+  const available = sources.filter(source => source.tag === 'SourceScenario' ||
+    (source.tag === 'SourceHeadline' ? source.contents === game.rumor?.card : game.assets[source.contents] !== undefined))
   if (available.length === 0) return
   ask(game, 'Choose the next reckoning to resolve', available.map(source =>
     choice('SourceLabel', source, { tag: 'ResolveReckoning', contents: source },
@@ -913,6 +969,10 @@ function resolveReckoning(game: AzathothGame, investigator: Investigator, source
     const spaces = Object.values(game.monsters).filter(enemy => monsterDefinition(game.cards[enemy.card]).cultist)
       .map(enemy => enemy.space)
     placeDoomInOrder(game, spaces)
+    return
+  }
+  if (source.tag === 'SourceCard') {
+    resolveDarkPact(game, investigator, source.contents)
     return
   }
   const effects = rumorReckoning(game.cards[source.contents])
@@ -931,6 +991,63 @@ function keepRumor(game: AzathothGame, investigator: Investigator) {
       { tag: 'AdvanceCardEffect' }, ...(game.queue ?? []),
     ]
   } else advanceEncounter(game, investigator)
+}
+
+function resolveDarkPact(game: AzathothGame, investigator: Investigator, card: number) {
+  const asset = game.assets[card]
+  if (!asset || asset.flipped) return
+  const { value } = rollDie(game)
+  game.log.push('Dark pact: rolled [' + value + ']')
+  if (value !== 1) return
+  asset.flipped = true
+  game.log.push('Your debt has come due')
+  const discard = { tag: 'DiscardPact', contents: card } as const
+  switch (game.cards[card]) {
+    case 'dark-pact-the-world-undone':
+      game.queue = [
+        ...(investigator.space ? [{ tag: 'PlaceDoomInOrder', contents: Array<string>(3).fill(investigator.space) }] as const : []),
+        discard, ...(game.queue ?? []),
+      ]
+      break
+    case 'dark-pact-pact-of-sacrifice':
+      game.log.push('No other investigator to sacrifice')
+      break
+    case 'dark-pact-the-ultimate-price':
+      defeatInvestigator(game, investigator, 'Devoured')
+      break
+    case 'dark-pact-an-alliance-of-evil': {
+      const neighborhood = game.board.spaces[investigator.space ?? '']?.neighborhood
+      const spaces = neighborhood ? game.board.neighborhoods[neighborhood].spaces : []
+      game.queue = [
+        ...spaces.map(contents => ({ tag: 'PactSpawn', contents }) as const),
+        { tag: 'PactAllianceAttacks', contents: card }, ...(game.queue ?? []),
+      ]
+      break
+    }
+    case 'dark-pact-dark-destiny':
+      game.queue = [...Array.from({ length: 6 }, () => ({ tag: 'DrawMythosToken' }) as const), discard, ...(game.queue ?? [])]
+      break
+    case 'dark-pact-forbidden-knowledge':
+      discardForbiddenClues(game, investigator, card, 3)
+      break
+  }
+}
+
+function discardForbiddenClues(game: AzathothGame, investigator: Investigator, card: number, remaining: number) {
+  while (remaining > 0 && (investigator.clues > 0 || game.sheetClues > 0)) {
+    if (investigator.clues > 0 && game.sheetClues > 0) {
+      ask(game, 'Discard a clue', [
+        choice('InvestigatorLabel', investigator.id, { tag: 'PactDiscardClue', contents: { card, remaining, sheet: false } }),
+        choice('TextLabel', 'Scenario sheet', { tag: 'PactDiscardClue', contents: { card, remaining, sheet: true } }),
+      ])
+      return
+    }
+    if (investigator.clues > 0) investigator.clues--
+    else game.sheetClues--
+    remaining--
+  }
+  discardAsset(game, investigator, card)
+  if (remaining >= 2) placeSheetDoom(game)
 }
 
 function placeDoomInOrder(game: AzathothGame, spaces: string[]) {
@@ -1128,17 +1245,12 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
     }
     case 'blessed':
     case 'cursed': {
-      const cursed = effect.kind === 'cursed'
-      const existing = investigator.assets.find(id => game.cards[id] === 'blessed')
-      if (existing === undefined) {
-        gainAsset(game, investigator, 'blessed')
-        game.assets[investigator.assets.at(-1)!].flipped = cursed
-      } else if (game.assets[existing].flipped !== cursed) discardAsset(game, investigator, existing)
+      gainCondition(game, investigator, effect.kind)
       advanceEncounter(game, investigator)
       break
     }
     case 'may-pay':
-      if (!canPay(investigator, effect.cost)) {
+      if (!canPay(game, investigator, effect.cost)) {
         advanceEncounter(game, investigator)
         break
       }
@@ -1149,7 +1261,7 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       break
     case 'choose': {
       const choices = effect.options.flatMap(({ label, cost }, index) =>
-        !cost || canPay(investigator, cost) ? [choice('TextLabel', label, { tag: 'ChooseEncounterEffect', contents: index })] : [],
+        !cost || canPay(game, investigator, cost) ? [choice('TextLabel', label, { tag: 'ChooseEncounterEffect', contents: index })] : [],
       )
       if (choices.length) ask(game, 'Choose one', choices)
       else advanceEncounter(game, investigator)
@@ -1402,12 +1514,15 @@ function advanceEncounter(game: AzathothGame, investigator: Investigator, prepen
   nextEncounterEffect(game, investigator)
 }
 
-function canPay(investigator: Investigator, cost: EncounterCost) {
-  return cost.kind === 'delay' ? !investigator.delayed : investigator[cost.kind] >= cost.amount
+function canPay(game: AzathothGame, investigator: Investigator, cost: EncounterCost) {
+  if (cost.kind === 'delay') return !investigator.delayed
+  if (cost.kind === 'dark-pact') return investigateCondition(game, investigator, true) === undefined
+  return investigator[cost.kind] >= cost.amount
 }
 
 function costLabel(cost: EncounterCost) {
   if (cost.kind === 'delay') return 'Become delayed'
+  if (cost.kind === 'dark-pact') return 'Gain a DARK PACT'
   if (cost.kind === 'money') return 'Spend $' + cost.amount
   if (cost.kind === 'clues') return 'Spend ' + cost.amount + (cost.amount === 1 ? ' clue' : ' clues')
   return 'Spend ' + cost.amount + (cost.amount === 1 ? ' remnant' : ' remnants')
@@ -1420,8 +1535,9 @@ function chooseEncounterEffect(game: AzathothGame, investigator: Investigator, i
   if (!option) throw new Error('No encounter effect choice')
   const { cost } = option
   if (cost) {
-    if (!canPay(investigator, cost)) throw new Error('Cannot pay encounter cost')
+    if (!canPay(game, investigator, cost)) throw new Error('Cannot pay encounter cost')
     if (cost.kind === 'delay') investigator.delayed = true
+    else if (cost.kind === 'dark-pact') gainCondition(game, investigator, 'dark-pact')
     else investigator[cost.kind] -= cost.amount
     game.log.push('@' + investigator.id + ' pays: ' + costLabel(cost))
   }
@@ -1470,7 +1586,8 @@ function discardAsset(game: AzathothGame, investigator: Investigator, card: numb
     game.coreDrawPiles[def.deck].push(card)
   } else {
     game.returnedAssets ??= { conditions: [], starting: [] }
-    const pile = game.cards[card] === 'blessed' ? game.returnedAssets.conditions : game.returnedAssets.starting
+    const code = game.cards[card]
+    const pile = code === 'blessed' || isDarkPact(code) ? game.returnedAssets.conditions : game.returnedAssets.starting
     pile.unshift(card)
   }
 }
@@ -1658,6 +1775,36 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'KeepRumor':
       keepRumor(game, investigator)
       break
+    case 'DiscardPact':
+      if (game.assets[command.contents]) discardAsset(game, investigator, command.contents)
+      break
+    case 'PactSpawn':
+      spawnMonster(game, command.contents)
+      break
+    case 'PactAllianceAttacks': {
+      const attacks: Command[] = []
+      for (const monster of Object.values(game.monsters)) {
+        monster.damage = 0
+        if (monster.state.tag === 'Engaged' && monster.state.contents.includes(investigator.id)) {
+          attacks.push({ tag: 'PactAttack', contents: monster.card })
+        }
+      }
+      game.log.push('Every monster recovers all of its health')
+      game.queue = [...attacks, { tag: 'DiscardPact', contents: command.contents }, ...(game.queue ?? [])]
+      break
+    }
+    case 'PactAttack': {
+      const { name, damage, horror } = monsterDefinition(game.cards[command.contents])
+      promptHarm(game, investigator, { source: name, damage, horror, resume: 'queue' }, 'damage')
+      break
+    }
+    case 'PactDiscardClue': {
+      const { card, remaining, sheet } = command.contents
+      if (sheet) game.sheetClues--
+      else investigator.clues--
+      discardForbiddenClues(game, investigator, card, remaining - 1)
+      break
+    }
     case 'PlaceDoomInOrder':
       placeDoomInOrder(game, command.contents)
       break

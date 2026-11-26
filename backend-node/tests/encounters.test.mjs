@@ -3,6 +3,9 @@ import { test } from 'node:test'
 import { answerAzathoth, azathothView, newAzathothGame, resumeActionPreview } from '../src/azathoth.ts'
 import { azathothEvents } from '../src/azathoth-events.ts'
 import { eventEncounterRules } from '../src/encounters.ts'
+import { coreDrawCards } from '../src/core-draw-cards.ts'
+import { drawInt } from '../src/game-random.ts'
+import { headlineEffects } from '../src/headlines.ts'
 
 function choose(game, tag, contents) {
   const index = game.questions[1].choices.findIndex(choice =>
@@ -482,16 +485,85 @@ test('Gate Burst shuffles the revealed event with the discard and asks where to 
   assert.equal(game.activeToken, 'GateBurstToken')
 })
 
-test('an unresolved headline preserves its draw and queued continuation', () => {
+test('a previously paused Dark Pact headline resumes its saved draw', () => {
   const game = startMythos('ReadHeadlineToken')
   const card = putHeadlineOnTop(game, 'we-have-no-one-to-blame-but-ourselves')
+  game.coreDrawPiles.headline.shift()
+  const after = [...game.coreDrawPiles.headline]
+  game.status = 'Preview complete'
+  game.questions = {}
+  game.activeToken = null
+  game.activeCard = card
+  game.headline = { card, asked: false }
+  game.pendingMythos = 'headline:we-have-no-one-to-blame-but-ourselves'
+  resumeActionPreview(game)
+  choose(game, 'ResumeRevealedHeadline')
+  choose(game, 'ChooseEncounterEffect', 'Gain a DARK PACT')
+  const assets = game.investigators['agnes-baker'].assets
+  const pact = assets.find(id => game.cards[id].startsWith('dark-pact-'))
+  assert.ok(pact)
+  assert.ok(!game.returnedAssets.conditions.includes(pact))
+  assert.deepEqual(game.coreDrawPiles.headline, after)
+  assert.deepEqual(game.headlineDiscard, [card])
+  assert.equal(game.activeToken, 'ReadHeadlineToken')
+})
+
+function holdPact(game, code) {
+  const investigator = game.investigators['agnes-baker']
+  const card = game.returnedAssets.conditions.find(id => game.cards[id] === code)
+  assert.ok(card)
+  game.returnedAssets.conditions = game.returnedAssets.conditions.filter(id => id !== card)
+  investigator.assets.push(card)
+  game.assets[card] = { card, owner: investigator.id, damage: 0, horror: 0, flipped: false }
+  return card
+}
+
+function triggerPact(game, card) {
   choose(game, 'ResolveMythosToken')
-  assert.equal(game.pendingMythos, 'headline:we-have-no-one-to-blame-but-ourselves')
-  assert.equal(game.activeCard, card)
-  assert.equal(game.headlineDiscard, undefined)
-  assert.equal(game.status, 'Preview complete')
-  assert.deepEqual(game.drawnTokens, ['ReadHeadlineToken'])
-  assert.ok(game.queue.some(command => command.tag === 'DrawMythosToken'))
+  let seed = 0
+  while (drawInt(String(seed), 1, 6).value !== 1) seed++
+  game.seed = String(seed)
+  choose(game, 'ResolveReckoning', { tag: 'SourceCard', contents: card })
+}
+
+test('Forbidden Knowledge saves a source choice, discards both clues and returns the pact to its pile', () => {
+  let game = startMythos('ReckoningToken')
+  const card = holdPact(game, 'dark-pact-forbidden-knowledge')
+  game.sheetClues = 1
+  game.investigators['agnes-baker'].clues = 1
+  triggerPact(game, card)
+  assert.equal(game.assets[card].flipped, true)
+  assert.equal(game.questions[1].prompt, 'Discard a clue')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'PactDiscardClue', 'Scenario sheet')
+  assert.equal(game.sheetClues, 0)
+  assert.equal(game.investigators['agnes-baker'].clues, 0)
+  assert.equal(game.sheetDoom, 0)
+  assert.equal(game.assets[card], undefined)
+  assert.equal(game.returnedAssets.conditions[0], card)
+})
+
+test('Dark Destiny resolves all six extra draws before discarding its pact', () => {
+  const game = startMythos('ReckoningToken')
+  const card = holdPact(game, 'dark-pact-dark-destiny')
+  game.cup = Array(8).fill('BlankToken')
+  triggerPact(game, card)
+  for (let index = 0; index < 6; index++) {
+    assert.equal(game.activeToken, 'BlankToken')
+    assert.equal(game.assets[card].flipped, true)
+    choose(game, 'ResolveMythosToken')
+  }
+  assert.equal(game.assets[card], undefined)
+  assert.equal(game.drawnTokens.length, 7)
+  assert.equal(game.questions[1].prompt, 'Choose the next reckoning to resolve')
+})
+
+test('all 32 Core Set headlines have a solo effect mapping', () => {
+  const headlines = Object.entries(coreDrawCards).filter(([, card]) => card.deck === 'headline')
+  assert.equal(headlines.length, 32)
+  for (const [code] of headlines) {
+    assert.ok(headlineEffects(code, { doom: 0, neighborhoodMonsters: 0, neighborhoodClues: 0, clues: 0, items: [], spellCount: 0 }), code)
+  }
 })
 
 function putHeadlineOnTop(game, code) {

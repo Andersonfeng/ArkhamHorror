@@ -1,9 +1,9 @@
 import { randomInt } from 'node:crypto'
 import { azathothBoard, printedDoomSpaces } from './azathoth-board.ts'
 import { azathothEvents, type EventCode } from './azathoth-events.ts'
-import { azathothMonsters, type AzathothMonsterCode } from './azathoth-monsters.ts'
+import { azathothMonsters, monsterDefinition, type AzathothMonsterCode } from './azathoth-monsters.ts'
 import { coreDrawCards, type CoreDrawCode } from './core-draw-cards.ts'
-import { shortestSteps } from './board-path.ts'
+import { closestSpaces, shortestSteps } from './board-path.ts'
 import { encounterRules, eventEncounterRules, type EncounterCost, type EncounterEffect, type Skill } from './encounters.ts'
 import { drawInt, shuffleCards } from './game-random.ts'
 import { submitChoice } from './game-queue.ts'
@@ -91,6 +91,8 @@ type Command =
   | { tag: 'BeginMythosPhase' | 'DrawMythosToken' | 'EndRound' | 'StandUp' }
   | { tag: 'ResolveMythosToken'; contents: string }
   | { tag: 'PlaceDoomInOrder'; contents: string[] }
+  | { tag: 'PlaceMonster'; contents: [number, string] }
+  | { tag: 'ContinueMonsterActivation' }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -353,6 +355,13 @@ function eventDeckForDraw(game: AzathothGame) {
 
 export function resumeActionPreview(game: AzathothGame) {
   if (game.status !== 'Preview complete') return
+  if (game.phase === 'MythosPhase' && game.pendingMythos === 'SpawnMonsterToken' && game.monsterDeck) {
+    game.status = 'InProgress'
+    ask(game, 'Continue the monster spawn', [
+      choice('DoneLabel', 'Continue', { tag: 'ResolveMythosToken', contents: 'SpawnMonsterToken' }),
+    ])
+    return
+  }
   if (game.phase === 'EncounterPhase' && !game.encounter) {
     const id = game.players[0].investigator
     const investigator = id && game.investigators[id]
@@ -396,8 +405,11 @@ function nextActivation(game: AzathothGame, investigator: Investigator) {
 
 function monsterStep(game: AzathothGame, investigator: Investigator, card: number, remaining: number) {
   const monster = game.monsters[card]
+  const definition = monsterDefinition(game.cards[card])
   while (monster.state.tag === 'Ready' && remaining > 0) {
-    const steps = shortestSteps(game.board.borders, monster.space, unstableSpace(game))
+    const target = definition.activation === 'patrol' ? unstableSpace(game)
+      : investigator.space && !avoidsMonster(game, investigator) ? investigator.space : null
+    const steps = target ? shortestSteps(game.board.borders, monster.space, target) : []
     if (!steps.length) break
     if (steps.length > 1) {
       ask(game, 'Choose where the monster moves', steps.map(space =>
@@ -405,26 +417,73 @@ function monsterStep(game: AzathothGame, investigator: Investigator, card: numbe
       ))
       return
     }
-    placeMonster(game, investigator, card, steps[0])
+    moveMonster(game, investigator, card, steps[0])
     remaining--
   }
   nextActivation(game, investigator)
 }
 
-function placeMonster(game: AzathothGame, investigator: Investigator, card: number, space: string) {
+function moveMonster(game: AzathothGame, investigator: Investigator, card: number, space: string) {
   const monster = game.monsters[card]
   monster.space = space
-  game.log.push('Robed Figure moves to ' + game.board.spaces[space].name)
-  if (space === investigator.space) {
-    monster.state = { tag: 'Engaged', contents: [investigator.id] }
-    game.log.push('Robed Figure engages ' + investigatorDefs[investigator.id].name)
+  game.log.push(cardName(game.cards[card]) + ' moves to ' + game.board.spaces[space].name)
+  engageOnArrival(game, investigator, card)
+}
+
+function avoidsMonster(game: AzathothGame, investigator: Investigator) {
+  return investigator.assets.some(card => game.cards[card] === 'tattered-cloak')
+}
+
+function engageOnArrival(game: AzathothGame, investigator: Investigator, card: number) {
+  const monster = game.monsters[card]
+  const definition = monsterDefinition(game.cards[card])
+  if (monster.state.tag !== 'Ready' || monster.space !== investigator.space ||
+    investigator.status !== 'Playing' || definition.elusive || avoidsMonster(game, investigator)) return false
+  monster.state = { tag: 'Engaged', contents: [investigator.id] }
+  game.log.push(definition.name + ' engages ' + investigatorDefs[investigator.id].name)
+  return !definition.watcher
+}
+
+function hasRestrictingMonster(game: AzathothGame, investigator: Investigator) {
+  return Object.values(game.monsters).some(monster =>
+    monster.state.tag === 'Engaged' && monster.state.contents.includes(investigator.id) &&
+    !monsterDefinition(game.cards[monster.card]).watcher,
+  )
+}
+
+function activateMonster(game: AzathothGame, investigator: Investigator, card: number) {
+  game.activatedMonsters!.push(card)
+  const definition = monsterDefinition(game.cards[card])
+  const monster = game.monsters[card]
+  switch (definition.activation) {
+    case 'hunter':
+    case 'patrol':
+      monsterStep(game, investigator, card, definition.speed)
+      break
+    case 'doom-here':
+      game.queue = [
+        { tag: 'PlaceInitialDoom', contents: monster.space }, { tag: 'ContinueMonsterActivation' }, ...(game.queue ?? []),
+      ]
+      break
+    case 'doom-adjacent': {
+      const spaces = Object.keys(game.board.borders[monster.space] ?? {}).sort()
+      const after = { tag: 'ContinueMonsterActivation' } as const
+      if (spaces.length === 0) nextActivation(game, investigator)
+      else if (spaces.length === 1) {
+        game.queue = [{ tag: 'PlaceInitialDoom', contents: spaces[0] }, after, ...(game.queue ?? [])]
+      } else ask(game, 'Choose a space for the doom', spaces.map(space =>
+        choice('SpaceLabel', space, { tag: 'PlaceInitialDoom', contents: space }, after),
+      ))
+      break
+    }
   }
 }
 
 function attack(game: AzathothGame, investigator: Investigator, card: number) {
   game.attackedMonsters!.push(card)
+  const { name, damage, horror } = monsterDefinition(game.cards[card])
   promptHarm(game, investigator, {
-    source: cardName(game.cards[card]), damage: 1, horror: 0, resume: 'monster-attacks',
+    source: name, damage, horror, resume: 'monster-attacks',
   }, 'damage')
 }
 
@@ -439,7 +498,14 @@ function nextAttack(game: AzathothGame, investigator: Investigator) {
     return
   }
   if (pending.length === 1) attack(game, investigator, pending[0].card)
-  else beginEncounter(game, investigator)
+  else {
+    for (const monster of Object.values(game.monsters)) {
+      if (monster.state.tag !== 'Exhausted') continue
+      monster.state = { tag: 'Ready' }
+      engageOnArrival(game, investigator, monster.card)
+    }
+    beginEncounter(game, investigator)
+  }
 }
 
 function harmCapacity(game: AzathothGame, card: number, stat: HarmStat) {
@@ -543,7 +609,7 @@ function defeatInvestigator(game: AzathothGame, investigator: Investigator) {
 function beginEncounter(game: AzathothGame, investigator: Investigator) {
   game.phase = 'EncounterPhase'
   if (!game.phasesEntered.includes('EncounterPhase')) game.phasesEntered.push('EncounterPhase')
-  if (Object.values(game.monsters).some(m => m.state.tag === 'Engaged')) {
+  if (hasRestrictingMonster(game, investigator)) {
     game.log.push('The engaged investigator skips their encounter.')
     finishEncounter(game)
     return
@@ -670,15 +736,50 @@ function resolveMythosToken(game: AzathothGame, token: string) {
       return
     }
     case 'ReckoningToken': {
-      // The preview currently places only Robed Figures, all with the Cultist trait.
-      const spaces = Object.values(game.monsters).filter(enemy => game.cards[enemy.card] === 'robed-figure')
+      const spaces = Object.values(game.monsters).filter(enemy => monsterDefinition(game.cards[enemy.card]).cultist)
         .map(enemy => enemy.space)
       placeDoomInOrder(game, spaces)
       return
     }
+    case 'SpawnMonsterToken':
+      spawnMonster(game)
+      return
     default:
       pauseMythos(game, (mythosLabels[token] ?? token) + ' is pending migration.', token)
   }
+}
+
+function spawnMonster(game: AzathothGame) {
+  if (!game.monsterDeck) {
+    pauseMythos(game, 'Monster deck setup is unavailable in this older save.', 'SpawnMonsterToken')
+    return
+  }
+  game.pendingMythos = undefined
+  const drawn = drawBottom(game.monsterDeck)
+  if (!drawn) return
+  game.monsterDeck = drawn.rest
+  const { card } = drawn
+  const definition = monsterDefinition(game.cards[card])
+  const player = game.players[0].investigator
+  const investigator = player ? game.investigators[player] : undefined
+  const spaces = Object.values(game.board.spaces).sort((a, b) => a.id.localeCompare(b.id))
+  const streets = spaces.filter(space => space.kind.tag === 'StreetSpace').map(space => space.id)
+  const locations = spaces.filter(space => space.neighborhood)
+  const mostDoom = Math.max(0, ...locations.map(space => space.doom))
+  const targets = definition.spawn === 'most-doom' ? locations.filter(space => space.doom === mostDoom).map(space => space.id)
+    : definition.spawn === 'unstable' ? [unstableSpace(game)].filter(space => game.board.spaces[space])
+      : investigator?.space ? closestSpaces(game.board.borders, investigator.space, streets) : streets
+  if (targets.length === 0) {
+    game.monsterDeck.unshift(card)
+    return
+  }
+  if (targets.length === 1) {
+    game.queue = [{ tag: 'PlaceMonster', contents: [card, targets[0]] }, ...(game.queue ?? [])]
+    return
+  }
+  ask(game, 'Choose where the monster spawns', targets.map(space =>
+    choice('SpaceLabel', space, { tag: 'PlaceMonster', contents: [card, space] }),
+  ))
 }
 
 function placeDoomInOrder(game: AzathothGame, spaces: string[]) {
@@ -1099,7 +1200,7 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
     ask(game, 'You are delayed', [choice('TextLabel', 'Stand up (skips this action)', { tag: 'StandUp' }), endTurn])
     return
   }
-  if (Object.values(game.monsters).some(enemy => enemy.state.tag === 'Engaged' && enemy.state.contents.includes(investigator.id))) {
+  if (hasRestrictingMonster(game, investigator)) {
     ask(game, 'You are engaged. Attack and evade are pending migration.', [endTurn])
     return
   }
@@ -1277,12 +1378,13 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'MoveInvestigator': {
       investigator.space = command.contents[1]
       game.log.push('@' + investigator.id + ' moves to ' + game.board.spaces[investigator.space].name)
-      const ready = Object.values(game.monsters).filter(m => m.space === investigator.space && m.state.tag === 'Ready')
-      for (const monster of ready) {
-        monster.state = { tag: 'Engaged', contents: [investigator.id] }
-        game.log.push('Robed Figure engages ' + investigatorDefs[investigator.id].name)
+      let stopped = false
+      for (const monster of Object.values(game.monsters)) {
+        if (monster.state.tag === 'Engaged' && monster.state.contents.includes(investigator.id) &&
+          monsterDefinition(game.cards[monster.card]).watcher) monster.space = investigator.space
+        if (engageOnArrival(game, investigator, monster.card)) stopped = true
       }
-      game.moving = ready.length ? 0 : game.moving - 1
+      game.moving = stopped ? 0 : game.moving - 1
       if (game.moving > 0) moveQuestion(game, investigator)
       else actionTurn(game, investigator)
       break
@@ -1296,12 +1398,21 @@ function dispatch(game: AzathothGame, command: Command) {
       beginMonsterPhase(game, investigator)
       break
     case 'ActivateMonster':
-      game.activatedMonsters!.push(command.contents)
-      monsterStep(game, investigator, command.contents, 2)
+      activateMonster(game, investigator, command.contents)
       break
+    case 'ContinueMonsterActivation':
+      nextActivation(game, investigator)
+      break
+    case 'PlaceMonster': {
+      const [card, space] = command.contents
+      game.monsters[card] = { card, space, state: { tag: 'Ready' }, damage: 0 }
+      game.log.push(cardName(game.cards[card]) + ' spawns at ' + game.board.spaces[space].name)
+      engageOnArrival(game, investigator, card)
+      break
+    }
     case 'MoveMonsterTo': {
       const [card, space, remaining] = command.contents
-      placeMonster(game, investigator, card, space)
+      moveMonster(game, investigator, card, space)
       monsterStep(game, investigator, card, remaining)
       break
     }
@@ -1442,7 +1553,7 @@ export function azathothView(state: AzathothGame) {
     unstable: [unstableSpace(state)],
     massive: [],
     monsterHealth: Object.fromEntries(Object.keys(state.monsters).map(id =>
-      [id, azathothMonsters[state.cards[id] as AzathothMonsterCode].health],
+      [id, monsterDefinition(state.cards[id]).health],
     )),
     actionAllowance: Object.fromEntries(Object.keys(state.investigators).map(id => [id, 2])),
   }

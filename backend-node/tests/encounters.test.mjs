@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { answerAzathoth, azathothView, newAzathothGame } from '../src/azathoth.ts'
+import { answerAzathoth, azathothView, newAzathothGame, resumeActionPreview } from '../src/azathoth.ts'
 import { azathothEvents } from '../src/azathoth-events.ts'
 import { eventEncounterRules } from '../src/encounters.ts'
 
@@ -503,4 +503,73 @@ test('scenario Reckoning places Cultist doom in an adjacent location when on a s
   assert.equal(game.board.spaces[destination].doom, before + 1)
   assert.equal(game.board.spaces['northside--downtown'].doom, 0)
   assert.equal(game.activeToken, 'ReckoningToken')
+})
+
+function putMonsterOnBottom(game, code) {
+  const card = game.monsterDeck.find(id => game.cards[id] === code)
+  assert.ok(card)
+  game.monsterDeck = [...game.monsterDeck.filter(id => id !== card), card]
+  return card
+}
+
+test('Spawn Monster removes the bottom card and serializes a tied maximum-doom location choice', () => {
+  let game = startMythos('SpawnMonsterToken')
+  const card = putMonsterOnBottom(game, 'high-priest')
+  const original = game.monsterDeck.slice(0, -1)
+  const locations = ['independence-square', 'black-cave']
+  for (const [space, state] of Object.entries(game.board.spaces)) state.doom = locations.includes(space) ? 2 : 0
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.questions[1].prompt, 'Choose where the monster spawns')
+  assert.deepEqual(game.questions[1].choices.map(option => option.label.contents), [...locations].sort())
+  assert.deepEqual(game.monsterDeck, original)
+  assert.equal(game.monsters[card], undefined)
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'PlaceMonster', 'black-cave')
+  assert.deepEqual(game.monsters[card].state, { tag: 'Ready' })
+  assert.equal(game.monsters[card].space, 'black-cave')
+  assert.equal(game.activeToken, 'SpawnMonsterToken')
+})
+
+test('an old unhandled spawn can now place an Eyeless Watcher at the unstable space', () => {
+  const game = startMythos('SpawnMonsterToken')
+  const card = putMonsterOnBottom(game, 'eyeless-watcher')
+  const unstable = azathothView(game).unstable[0]
+  game.investigators['agnes-baker'].space = unstable
+  game.status = 'Preview complete'
+  game.pendingMythos = 'SpawnMonsterToken'
+  game.activeToken = null
+  game.questions = {}
+  resumeActionPreview(game)
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.pendingMythos, undefined)
+  assert.deepEqual(game.monsters[card].state, { tag: 'Engaged', contents: ['agnes-baker'] })
+  assert.equal(game.monsters[card].space, unstable)
+  assert.ok(!game.monsterDeck.includes(card))
+})
+
+test('an Elusive Ritualist stays ready on arrival at the nearest street', () => {
+  const game = startMythos('SpawnMonsterToken')
+  const card = putMonsterOnBottom(game, 'occult-ritualist')
+  const space = game.investigators['agnes-baker'].space
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.monsters[card].space, space)
+  assert.equal(game.monsters[card].state.tag, 'Ready')
+})
+
+test('a Hunter uses printed movement and attack values in the next monster phase', () => {
+  const game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'agnes-baker')
+  choose(game, 'GainStartingPossession')
+  for (let i = 0; i < 3; i++) choose(game, 'ClearActiveCard')
+  const card = game.monsterDeck.find(id => game.cards[id] === 'abyssal-servant')
+  game.monsterDeck = game.monsterDeck.filter(id => id !== card)
+  game.monsters = { [card]: { card, space: 'arkham-advertiser', state: { tag: 'Ready' }, damage: 0 } }
+  choose(game, 'EndTurn')
+  choose(game, 'ActivateMonster')
+  assert.equal(game.monsters[card].space, 'train-station')
+  assert.equal(game.monsters[card].state.tag, 'Engaged')
+  const investigator = game.investigators['agnes-baker']
+  assert.equal(investigator.damage, 1)
+  assert.equal(investigator.horror, 2)
+  assert.equal(game.phase, 'MythosPhase')
 })

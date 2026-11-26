@@ -80,7 +80,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Complete monster registry and rules", "Spawn and behavior for the remaining monster deck", "Other scenarios and expansions"]
+    "remaining": ["Complete monster registry and card-specific reactions", "Original Haskell behavior traces", "Other scenarios and expansions"]
   },
   "backend/ah3e/library/AH3e/Content/Items.hs": {
     "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],

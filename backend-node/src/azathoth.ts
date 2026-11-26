@@ -93,6 +93,7 @@ type Command =
   | { tag: 'AssignHarm'; contents: { plan: HarmPlan; stat: HarmStat; card: number; most: number } }
   | { tag: 'ContinueHarm'; contents: { plan: HarmPlan; stat: HarmStat } }
   | { tag: 'BeginMythosPhase' | 'DrawMythosToken' | 'EndRound' | 'StandUp' }
+  | { tag: 'ContinueMonsterAttacks' | 'ResumeAfterDefeat' | 'ReplaceInvestigator' }
   | { tag: 'ResolveMythosToken'; contents: string }
   | { tag: 'PlaceDoomInOrder'; contents: string[] }
   | { tag: 'PlaceMonster'; contents: [number, string] }
@@ -420,6 +421,13 @@ function eventDeckForDraw(game: AzathothGame) {
 
 export function resumeActionPreview(game: AzathothGame) {
   if (game.status !== 'Preview complete') return
+  if (game.log.at(-1) === 'Investigator replacement is pending migration.') {
+    game.status = 'InProgress'
+    ask(game, 'Continue after investigator defeat', [
+      choice('DoneLabel', 'Continue', { tag: 'ResumeAfterDefeat' }),
+    ])
+    return
+  }
   if (game.phase === 'MythosPhase' && game.headline && game.pendingMythos?.startsWith('headline:') &&
     revealedHeadlineEffects(game) !== undefined) {
     game.status = 'InProgress'
@@ -668,6 +676,7 @@ function continueHarm(game: AzathothGame, investigator: Investigator, plan: Harm
 }
 
 function defeatInvestigator(game: AzathothGame, investigator: Investigator, status: 'Defeated' | 'Devoured' = 'Defeated') {
+  if (investigator.status !== 'Playing' && investigator.status !== 'Joining') return
   for (const enemy of Object.values(game.monsters)) {
     if (enemy.state.tag === 'Engaged' && enemy.state.contents.includes(investigator.id)) enemy.state = { tag: 'Exhausted' }
   }
@@ -680,18 +689,29 @@ function defeatInvestigator(game: AzathothGame, investigator: Investigator, stat
   investigator.focus = {}
   investigator.delayed = false
   investigator.active = false
-  game.sheetDoom++
   game.turn = null
   if (game.headline) discardHeadline(game)
   clearEncounter(game)
-  game.status = 'Preview complete'
   game.log.push(investigatorDefs[investigator.id].name + ' is ' + status.toLowerCase())
-  game.log.push('Investigator replacement is pending migration.')
+  continueAfterDefeat(game)
+  placeSheetDoom(game)
+}
+
+function continueAfterDefeat(game: AzathothGame) {
+  if (game.phase === 'MonsterPhase') {
+    game.queue = [{ tag: 'ContinueMonsterAttacks' }, ...(game.queue ?? [])]
+  } else if (game.phase === 'EncounterPhase') {
+    game.queue = [{ tag: 'BeginMythosPhase' }, ...(game.queue ?? [])]
+  }
 }
 
 function beginEncounter(game: AzathothGame, investigator: Investigator) {
   game.phase = 'EncounterPhase'
   if (!game.phasesEntered.includes('EncounterPhase')) game.phasesEntered.push('EncounterPhase')
+  if (investigator.status !== 'Playing') {
+    finishEncounter(game)
+    return
+  }
   if (hasRestrictingMonster(game, investigator)) {
     game.log.push('The engaged investigator skips their encounter.')
     finishEncounter(game)
@@ -1697,6 +1717,7 @@ function dispatch(game: AzathothGame, command: Command) {
   switch (command.tag) {
     case 'GainStartingPossession':
       gainAsset(game, investigator, command.contents)
+      if (game.round > 0) break
       game.queue = [
         { tag: 'PlaceAtStartingSpace' },
         ...(game.scenarioEvents ? [
@@ -1736,6 +1757,11 @@ function dispatch(game: AzathothGame, command: Command) {
       investigator.status = 'Playing'
       break
     case 'BeginActionPhase':
+      if (investigator.status === 'Joining') {
+        investigator.space = 'train-station'
+        investigator.status = 'Playing'
+        for (const monster of Object.values(game.monsters)) engageOnArrival(game, investigator, monster.card)
+      }
       investigator.active = true
       investigator.performed = []
       investigator.actionsTaken = 0
@@ -1810,6 +1836,28 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     case 'EndRound':
       game.queue = [{ tag: 'BeginActionPhase' }, ...(game.queue ?? [])]
+      if (investigator.status === 'Defeated' || investigator.status === 'Devoured') {
+        game.queue.unshift({ tag: 'ReplaceInvestigator' })
+      }
+      break
+    case 'ReplaceInvestigator': {
+      const available = (Object.keys(starting) as (keyof typeof starting)[])
+        .filter(id => !Object.hasOwn(game.investigators, id))
+      if (available.length === 0) {
+        game.status = 'Preview complete'
+        game.log.push('The remaining replacement investigators are pending migration.')
+        break
+      }
+      ask(game, 'Choose a new investigator', available.map(id =>
+        choice('InvestigatorLabel', id, { tag: 'SelectInvestigator', contents: id }),
+      ))
+      break
+    }
+    case 'ContinueMonsterAttacks':
+      nextAttack(game, investigator)
+      break
+    case 'ResumeAfterDefeat':
+      continueAfterDefeat(game)
       break
     case 'StandUp':
       investigator.delayed = false

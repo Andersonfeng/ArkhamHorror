@@ -389,9 +389,11 @@ test('a monster attack can be absorbed by an ally before the encounter phase', (
   assert.equal(game.phase, 'MythosPhase')
 })
 
-test('investigator defeat clears assets and engagement and adds doom without declaring a loss', () => {
-  const game = eventEncounter('aoa-event-14', 'unvisited-isle')
+test('solo defeat preserves the round and replaces the investigator after Mythos', () => {
+  let game = eventEncounter('aoa-event-14', 'unvisited-isle')
   const investigator = game.investigators['agnes-baker']
+  const codex = structuredClone(game.codex)
+  game.cup = ['BlankToken', 'BlankToken']
   investigator.horror = 5
   choose(game, 'RollEncounterTest')
   game.test.dice.forEach(die => { die.value = 1 })
@@ -402,7 +404,28 @@ test('investigator defeat clears assets and engagement and adds doom without dec
   assert.equal(investigator.assets.length, 0)
   assert.equal(game.sheetDoom, 1)
   assert.equal(game.encounter, null)
-  assert.equal(game.status, 'Preview complete')
+  assert.equal(game.status, 'InProgress')
+  assert.equal(game.phase, 'MythosPhase')
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.round, 1)
+  assert.equal(game.players[0].investigator, 'agnes-baker')
+  choose(game, 'SelectInvestigator', 'daniela-reyes')
+  game = JSON.parse(JSON.stringify(game))
+  const replacement = game.investigators['daniela-reyes']
+  assert.equal(replacement.status, 'Joining')
+  assert.equal(replacement.space, null)
+  choose(game, 'GainStartingPossession')
+  assert.equal(game.investigators['agnes-baker'].status, 'Defeated')
+  assert.equal(game.turn, 'daniela-reyes')
+  assert.equal(replacement.status, 'Playing')
+  assert.equal(replacement.space, 'train-station')
+  assert.equal(replacement.money, 3)
+  assert.deepEqual(replacement.assets.map(card => game.cards[card]), ['gabriel', 'ace-of-swords'])
+  assert.equal(game.round, 2)
+  assert.equal(game.phase, 'ActionPhase')
+  assert.deepEqual(game.codex, codex)
+  assert.equal(game.sheetDoom, 1)
 })
 
 function startMythos(token) {

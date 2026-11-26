@@ -2,6 +2,8 @@ import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+const apiTarget = process.env.ARKHAM_API_TARGET || 'http://127.0.0.1:3002'
+
 export default defineConfig({
   plugins: [vue()],
   resolve: {
@@ -13,8 +15,8 @@ export default defineConfig({
     port: 8081,
     strictPort: true,
     proxy: {
-      '^/api': { target: 'http://127.0.0.1:3002', changeOrigin: true, ws: true },
-      '^/health': { target: 'http://127.0.0.1:3002', changeOrigin: true },
+      '^/api': { target: apiTarget, changeOrigin: true, ws: true },
+      '^/health': { target: apiTarget, changeOrigin: true },
     },
   },
   build: {

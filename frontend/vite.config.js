@@ -6,6 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 
+const apiTarget = process.env.ARKHAM_API_TARGET || 'http://127.0.0.1:3002'
+
 const { slimCards } = createRequire(import.meta.url)('./scripts/slim-cards.cjs')
 
 // Serves homebrew campaign images (frontend/homebrew/<campaign>/img/*) at
@@ -85,13 +87,13 @@ export default defineConfig({
     port: 8080,
     proxy: {
       "^/api": {
-        target: "http://127.0.0.1:3002",
+        target: apiTarget,
         changeOrigin: true,
         secure: false,
         ws: true
       },
       "^/health": {
-        target: "http://127.0.0.1:3002",
+        target: apiTarget,
         changeOrigin: true,
         secure: false,
         ws: false

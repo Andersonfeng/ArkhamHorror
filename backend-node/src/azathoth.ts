@@ -1,0 +1,873 @@
+import { randomInt } from 'node:crypto'
+import { azathothBoard, printedDoomSpaces } from './azathoth-board.ts'
+import { azathothEvents, type EventCode } from './azathoth-events.ts'
+import { azathothMonsters, type AzathothMonsterCode } from './azathoth-monsters.ts'
+import { shortestSteps } from './board-path.ts'
+import { encounterRules, eventEncounterRules, type EncounterCost, type EncounterEffect, type Skill } from './encounters.ts'
+import { drawInt, shuffleCards } from './game-random.ts'
+import { submitChoice } from './game-queue.ts'
+import { drawBottom, drawTop, shuffleIntoTopTwo } from './game-deck.ts'
+import { investigatorDefs } from './investigators.ts'
+
+export const azathothCode = 'approach-of-azathoth'
+export const azathothPreview = 'TypeScript preview · Solo Standard with selected encounters'
+
+const starting = {
+  'agnes-baker': ['heirloom-of-hyperborea', 'storm-of-spirits', 'flesh-ward'],
+  'daniela-reyes': ['gabriel', 'ace-of-swords', 'wrench'],
+} as const
+
+const cards = {
+  'heirloom-of-hyperborea': ['Heirloom of Hyperborea', 'starting/heirloom-of-hyperborea'],
+  'storm-of-spirits': ['Storm of Spirits', 'starting/storm-of-spirits'],
+  'flesh-ward': ['Flesh Ward', 'spells/flesh-ward'],
+  gabriel: ['Gabriel', 'starting/gabriel'],
+  'ace-of-swords': ['Ace of Swords', 'starting/ace-of-swords'],
+  wrench: ['Wrench', 'starting/wrench'],
+  'archive-2': ['Anomalies', 'archive/002'],
+  'archive-3': ['Déjà Vu', 'archive/003'],
+  'street-05': ['Street 5/8', null],
+  'northside-05': ['Northside 5/8', null],
+  blessed: ['Blessed / Cursed', 'conditions/blessed'],
+} as const
+type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode
+type InvestigatorId = keyof typeof starting
+const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
+type Action = 'GatherResources' | 'Focus' | 'Move'
+interface MoveState {
+  investigator: InvestigatorId
+  remaining: number
+  paidSteps: number
+  maxPaidSteps: number
+  voluntary: boolean
+  ignoringMonsters: boolean
+}
+type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' }
+type Command =
+  | { tag: 'SelectInvestigator'; contents: InvestigatorId }
+  | { tag: 'GainStartingPossession'; contents: CardCode }
+  | { tag: 'GatherResources' | 'Focus' | 'Move' | 'EndTurn' | 'FinishMove' | 'DeclineFocus' }
+  | { tag: 'FocusSkill'; contents: Skill }
+  | { tag: 'MoveInvestigator'; contents: [MoveState, string] }
+  | { tag: 'ActivateMonster' | 'MonsterAttacks'; contents: number }
+  | { tag: 'MoveMonsterTo'; contents: [number, string, number] }
+  | { tag: 'ContinueToMonsters' }
+  | { tag: 'ResolveEncounter' | 'RollEncounterTest' | 'FinishEncounter' | 'TradeRemnant' }
+  | { tag: 'DropFocus'; contents: [Skill, Skill] }
+  | { tag: 'PlaceAtStartingSpace' | 'BeginActionPhase' }
+  | { tag: 'SpawnInitialClue' | 'SpreadInitialDoom' | 'AddInitialCodex' }
+  | { tag: 'ClearActiveCard'; contents: number }
+  | { tag: 'PlaceInitialDoom'; contents: string }
+  | { tag: 'SkipEncounterEffect' | 'FinishEncounterTest' | 'ContinueEncounterTest' }
+  | { tag: 'ChooseEncounterEffect'; contents: number }
+  | { tag: 'SpendForReroll'; contents: RerollCost }
+  | { tag: 'RerollDie'; contents: [RerollCost, number] }
+  | { tag: 'AceOfSwords'; contents: boolean }
+
+type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
+type Question = { prompt: string; choices: Choice[] }
+
+interface Investigator {
+  id: InvestigatorId
+  player: number
+  status: 'Joining' | 'Playing'
+  space: string | null
+  money: number
+  damage: number
+  horror: number
+  clues: number
+  remnants: number
+  assets: number[]
+  focus: Partial<Record<Skill, number>>
+  active: boolean
+  delayed: boolean
+  actionsTaken: number
+  performed: Action[]
+}
+
+export interface AzathothGame {
+  scenario: typeof azathothCode
+  status: 'InProgress' | 'Preview complete'
+  phase: 'SetupPhase' | 'ActionPhase' | 'MonsterPhase' | 'EncounterPhase' | 'MythosPhase'
+  round: number
+  seed?: string
+  phasesEntered: string[]
+  mode: 'StandardMode'
+  expansions: string[]
+  leader: number
+  players: [{ id: number; investigator: InvestigatorId | null }]
+  turn: InvestigatorId | null
+  questions: Record<string, Question>
+  queue?: Command[]
+  board: ReturnType<typeof azathothBoard>
+  investigators: Partial<Record<InvestigatorId, Investigator>>
+  cards: Record<string, CardCode>
+  assets: Record<string, { card: number; owner: InvestigatorId; damage: number; horror: number; flipped: boolean }>
+  monsters: Record<string, {
+    card: number; space: string; damage: number
+    state: { tag: 'Ready' } | { tag: 'Engaged'; contents: InvestigatorId[] }
+  }>
+  activatedMonsters?: number[]
+  attackedMonsters?: number[]
+  codex: { number: number; card: number; flipped: boolean; tokens: Record<string, number> }[]
+  nextCardId: number
+  cup: string[]
+  drawnTokens: string[]
+  log: string[]
+  sheetClues: number
+  sheetDoom: number
+  sheetMarkers: number
+  moving: number
+  bonusFocus: boolean
+  encounter?: {
+    card: number
+    investigator: InvestigatorId
+    deck: { tag: 'StreetDeck' } | { tag: 'NeighborhoodDeck'; contents: string }
+    section?: [number, number]
+    gainedNeighborhoodClue?: boolean
+  } | null
+  encounterEffects?: EncounterEffect[]
+  encounterTestSuccesses?: number
+  encounterDecks?: { street: number[]; northside: number[] }
+  scenarioEvents?: { deck: number[]; discard: number[]; neighborhoods: Record<string, number[]> }
+  monsterDeck?: number[]
+  activeCard?: number | null
+  revealedEvent?: number | null
+  test?: {
+    investigator: InvestigatorId
+    kind: { tag: 'EncounterTest' }
+    skill: Skill
+    step: 'DeterminePool' | 'ManipulateDice' | 'TestResolved'
+    dice: { value: number }[]
+  } | null
+}
+
+export const azathothCardArt = Object.fromEntries(
+  [
+    ...Object.entries(cards).flatMap(([code, [, art]]) => art ? [[code, art]] : []),
+    ...Object.keys(azathothMonsters).map(code => [code, 'monsters/' + code]),
+  ],
+)
+
+function choice(tag: string, contents: unknown, ...messages: Command[]): Choice {
+  return { label: { tag, contents }, messages }
+}
+
+function ask(game: AzathothGame, prompt: string, choices: Choice[]) {
+  game.questions = { [game.leader]: { prompt, choices } }
+}
+
+function addCard(game: AzathothGame, code: CardCode) {
+  const id = game.nextCardId++
+  game.cards[id] = code
+  return id
+}
+
+function gainAsset(game: AzathothGame, investigator: Investigator, code: CardCode) {
+  const card = addCard(game, code)
+  investigator.assets.push(card)
+  game.assets[card] = { card, owner: investigator.id, damage: 0, horror: 0, flipped: false }
+}
+
+export function newAzathothGame(player: number, seed = String(randomInt(0, 2 ** 30 + 1))): AzathothGame {
+  const game: AzathothGame = {
+    scenario: azathothCode, status: 'InProgress', phase: 'SetupPhase', round: 0, phasesEntered: [], seed,
+    mode: 'StandardMode', expansions: ['CoreSet'], leader: player, players: [{ id: player, investigator: null }],
+    turn: null, questions: {}, board: azathothBoard(), investigators: {}, cards: {}, assets: {},
+    monsters: {}, codex: [], nextCardId: 1, drawnTokens: [], log: ['Scenario: Approach of Azathoth'],
+    cup: [
+      'SpreadDoomToken', 'SpreadDoomToken', 'SpreadDoomToken', 'SpawnMonsterToken', 'SpawnMonsterToken',
+      'ReadHeadlineToken', 'ReadHeadlineToken', 'SpawnClueToken', 'SpawnClueToken',
+      'GateBurstToken', 'ReckoningToken', 'BlankToken', 'BlankToken', 'BlankToken',
+    ],
+    sheetClues: 0, sheetDoom: 0, sheetMarkers: 0, moving: 0, bonusFocus: false,
+  }
+  prepareEncounterDecks(game)
+  const events = shuffleCards(game.seed!, (Object.keys(azathothEvents) as EventCode[]).map(code => addCard(game, code)))
+  game.seed = events.seed
+  game.scenarioEvents = { deck: events.cards, discard: [], neighborhoods: { northside: game.encounterDecks!.northside } }
+  prepareMonsterDeck(game)
+  ask(game, 'Choose your investigator', (Object.keys(starting) as InvestigatorId[]).map(id =>
+    choice('InvestigatorLabel', id, { tag: 'SelectInvestigator', contents: id }),
+  ))
+  return game
+}
+
+function prepareMonsterDeck(game: AzathothGame) {
+  const codes = Object.keys(azathothMonsters) as AzathothMonsterCode[]
+  const monsters = codes.flatMap(code => Array.from({ length: azathothMonsters[code].copies }, () => addCard(game, code)))
+  for (const space of ['independence-square', 'black-cave']) {
+    const candidates = monsters.filter(card => game.cards[card] === 'robed-figure')
+    const drawn = drawInt(game.seed!, 0, candidates.length - 1)
+    game.seed = drawn.seed
+    const card = candidates[drawn.value]
+    monsters.splice(monsters.indexOf(card), 1)
+    game.monsters[card] = { card, space, state: { tag: 'Ready' }, damage: 0 }
+  }
+  const shuffled = shuffleCards(game.seed!, monsters)
+  game.seed = shuffled.seed
+  game.monsterDeck = shuffled.cards
+}
+
+function prepareEncounterDecks(game: AzathothGame) {
+  if (game.encounterDecks) return game.encounterDecks
+  const northside = shuffleCards(game.seed ?? String(randomInt(0, 2 ** 30 + 1)), [addCard(game, 'northside-05')])
+  const street = shuffleCards(northside.seed, [addCard(game, 'street-05')])
+  game.seed = street.seed
+  game.encounterDecks = { street: street.cards, northside: northside.cards }
+  return game.encounterDecks
+}
+
+function eventDefinition(game: AzathothGame, card: number) {
+  const code = game.cards[card]
+  if (!Object.hasOwn(azathothEvents, code)) throw new Error('Expected an Approach of Azathoth event')
+  return azathothEvents[code as EventCode]
+}
+
+function cardName(code: CardCode) {
+  if (Object.hasOwn(azathothEvents, code)) return 'Event ' + Number(code.slice(-2)) + '/24'
+  if (Object.hasOwn(azathothMonsters, code)) return azathothMonsters[code as AzathothMonsterCode].name
+  return cards[code as keyof typeof cards][0]
+}
+
+function unstableSpace(game: AzathothGame) {
+  const event = game.scenarioEvents?.discard[0]
+  return event === undefined ? 'train-station' : eventDefinition(game, event).doomSpace
+}
+
+function spawnInitialClue(game: AzathothGame) {
+  const events = game.scenarioEvents!
+  const draw = drawTop(events.deck)
+  if (!draw) throw new Error('The event deck is empty during setup')
+  const { card, rest } = draw
+  const { neighborhood } = eventDefinition(game, card)
+  const location = game.board.neighborhoods[neighborhood]
+  events.deck = rest
+  game.activeCard = card
+  game.revealedEvent = card
+  location.clues++
+  const insertion = shuffleIntoTopTwo(game.seed!, card, events.neighborhoods[neighborhood] ?? [])
+  events.neighborhoods[neighborhood] = insertion.cards
+  game.seed = insertion.seed
+  const message = 'A clue spawns in ' + location.name
+  game.log.push(message)
+  ask(game, message, [choice('DoneLabel', 'Continue', { tag: 'ClearActiveCard', contents: card })])
+}
+
+function spreadInitialDoom(game: AzathothGame) {
+  const events = game.scenarioEvents!
+  const draw = drawBottom(events.deck)
+  if (!draw) throw new Error('The event deck is empty during setup')
+  events.deck = draw.rest
+  events.discard.unshift(draw.card)
+  game.revealedEvent = draw.card
+  game.board.spaces[eventDefinition(game, draw.card).doomSpace].doom++
+}
+
+export function resumeActionPreview(game: AzathothGame) {
+  if (game.status !== 'Preview complete') return
+  if (game.phase === 'EncounterPhase' && !game.encounter) {
+    const id = game.players[0].investigator
+    const investigator = id && game.investigators[id]
+    if (investigator) beginEncounter(game, investigator)
+    return
+  }
+  if (game.phase !== 'ActionPhase') return
+  game.status = 'InProgress'
+  ask(game, 'Continue to the monster phase', [
+    choice('DoneLabel', 'Continue', { tag: 'ContinueToMonsters' }),
+  ])
+}
+
+function beginMonsterPhase(game: AzathothGame, investigator: Investigator) {
+  investigator.active = false
+  game.turn = null
+  game.phase = 'MonsterPhase'
+  game.phasesEntered = ['MonsterPhase']
+  game.activatedMonsters = []
+  game.attackedMonsters = []
+  nextActivation(game, investigator)
+}
+
+function nextActivation(game: AzathothGame, investigator: Investigator) {
+  const ready = Object.values(game.monsters).filter(m =>
+    m.state.tag === 'Ready' && !game.activatedMonsters?.includes(m.card),
+  )
+  if (!ready.length) {
+    nextAttack(game, investigator)
+    return
+  }
+  ask(game, 'Choose the next monster to activate', ready.map(m =>
+    choice('MonsterLabel', m.card, { tag: 'ActivateMonster', contents: m.card }),
+  ))
+}
+
+function monsterStep(game: AzathothGame, investigator: Investigator, card: number, remaining: number) {
+  const monster = game.monsters[card]
+  while (monster.state.tag === 'Ready' && remaining > 0) {
+    const steps = shortestSteps(game.board.borders, monster.space, unstableSpace(game))
+    if (!steps.length) break
+    if (steps.length > 1) {
+      ask(game, 'Choose where the monster moves', steps.map(space =>
+        choice('SpaceLabel', space, { tag: 'MoveMonsterTo', contents: [card, space, remaining - 1] }),
+      ))
+      return
+    }
+    placeMonster(game, investigator, card, steps[0])
+    remaining--
+  }
+  nextActivation(game, investigator)
+}
+
+function placeMonster(game: AzathothGame, investigator: Investigator, card: number, space: string) {
+  const monster = game.monsters[card]
+  monster.space = space
+  game.log.push('Robed Figure moves to ' + game.board.spaces[space].name)
+  if (space === investigator.space) {
+    monster.state = { tag: 'Engaged', contents: [investigator.id] }
+    game.log.push('Robed Figure engages ' + investigatorDefs[investigator.id].name)
+  }
+}
+
+function attack(game: AzathothGame, investigator: Investigator, card: number) {
+  game.attackedMonsters!.push(card)
+  investigator.damage++
+  game.log.push('@' + investigator.id + ' suffers 1 damage from Robed Figure')
+}
+
+function nextAttack(game: AzathothGame, investigator: Investigator) {
+  const pending = Object.values(game.monsters).filter(m =>
+    m.state.tag === 'Engaged' && !game.attackedMonsters?.includes(m.card),
+  )
+  if (pending.length > 1) {
+    ask(game, 'Choose the next monster to attack', pending.map(m =>
+      choice('MonsterLabel', m.card, { tag: 'MonsterAttacks', contents: m.card }),
+    ))
+    return
+  }
+  if (pending.length === 1) attack(game, investigator, pending[0].card)
+  beginEncounter(game, investigator)
+}
+
+function beginEncounter(game: AzathothGame, investigator: Investigator) {
+  game.phase = 'EncounterPhase'
+  if (!game.phasesEntered.includes('EncounterPhase')) game.phasesEntered.push('EncounterPhase')
+  if (Object.values(game.monsters).some(m => m.state.tag === 'Engaged')) {
+    game.log.push('The engaged investigator skips their encounter.')
+    finishEncounter(game)
+    return
+  }
+  const space = game.board.spaces[investigator.space ?? '']
+  const street = space?.kind.tag === 'StreetSpace'
+  const type = space?.kind.contents
+  const decks = prepareEncounterDecks(game)
+  const neighborhood = space?.neighborhood
+  const neighborhoodDeck = neighborhood
+    ? game.scenarioEvents?.neighborhoods[neighborhood] ?? (neighborhood === 'northside' ? decks.northside : [])
+    : []
+  const top = street ? decks.street[0] : neighborhoodDeck[0]
+  const eventCode = top !== undefined && Object.hasOwn(azathothEvents, game.cards[top]) ? game.cards[top] : null
+  const eventEffects = eventCode ? eventEncounterRules[eventCode]?.[space.id] : undefined
+  if (eventCode && !eventEffects) {
+    game.status = 'Preview complete'
+    game.activeCard = top
+    const message = cardName(game.cards[top]) + ' encounter at ' + space.name + ' is pending migration.'
+    if (game.log.at(-1) !== message) game.log.push(message)
+    return
+  }
+  const effects = eventEffects ?? (street && type && Object.hasOwn(encounterRules['street-05'], type)
+    ? encounterRules['street-05'][type as keyof typeof encounterRules['street-05']]
+    : encounterRules['northside-05'][space?.id as keyof typeof encounterRules['northside-05']])
+  if (!effects) {
+    game.status = 'Preview complete'
+    if (game.log.at(-1) !== 'Encounter for this location is pending migration.') {
+      game.log.push('Encounter for this location is pending migration.')
+    }
+    return
+  }
+  game.status = 'InProgress'
+  const draw = drawTop(street ? decks.street : neighborhoodDeck)
+  if (!draw) throw new Error('The encounter deck is empty')
+  const { card } = draw
+  if (street) decks.street = draw.rest
+  else if (game.scenarioEvents) game.scenarioEvents.neighborhoods[neighborhood!] = draw.rest
+  else decks.northside = draw.rest
+  game.turn = investigator.id
+  game.encounter = {
+    card, investigator: investigator.id,
+    deck: street ? { tag: 'StreetDeck' } : { tag: 'NeighborhoodDeck', contents: neighborhood! },
+    ...(street && { section: [['Residential', 'Bridge', 'Scenic'].indexOf(type!), 3] as [number, number] }),
+  }
+  game.encounterEffects = [...effects]
+  game.log.push('Encounter: ' + cardName(game.cards[card]) + ' at ' + space.name)
+  ask(game, 'Resolve the encounter at ' + space.name, [
+    choice('DoneLabel', 'Resolve encounter', { tag: 'ResolveEncounter' }),
+  ])
+}
+
+function finishEncounter(game: AzathothGame) {
+  game.turn = null
+  if (game.encounter) {
+    const deck = game.encounter.deck
+    const decks = prepareEncounterDecks(game)
+    const card = game.encounter.card
+    if (game.scenarioEvents && Object.hasOwn(azathothEvents, game.cards[card])) {
+      const events = game.scenarioEvents
+      if (game.encounter.gainedNeighborhoodClue) events.discard.unshift(card)
+      else {
+        const { neighborhood } = eventDefinition(game, card)
+        const insertion = shuffleIntoTopTwo(game.seed!, card, events.neighborhoods[neighborhood] ?? [])
+        events.neighborhoods[neighborhood] = insertion.cards
+        game.seed = insertion.seed
+      }
+    } else {
+      const pile = deck.tag === 'StreetDeck' ? decks.street
+        : game.scenarioEvents?.neighborhoods[deck.contents] ?? decks.northside
+      pile.push(card)
+    }
+    if (game.activeCard === card) game.activeCard = null
+  }
+  game.encounter = null
+  game.encounterEffects = []
+  game.encounterTestSuccesses = undefined
+  game.test = null
+  game.phase = 'MythosPhase'
+  game.phasesEntered.push('MythosPhase')
+  game.status = 'Preview complete'
+  game.log.push('Encounter phase complete. Mythos is pending migration.')
+}
+
+function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
+  const effect = game.encounterEffects?.[0]
+  switch (effect?.kind) {
+    case 'neighborhood-clue': {
+      const space = game.board.spaces[investigator.space ?? '']
+      const neighborhood = space?.neighborhood && game.board.neighborhoods[space.neighborhood]
+      if (neighborhood && neighborhood.clues > 0 && game.encounter) {
+        neighborhood.clues--
+        investigator.clues++
+        game.encounter.gainedNeighborhoodClue = true
+        game.log.push('@' + investigator.id + ' gains 1 clue from ' + neighborhood.name)
+      }
+      game.encounterEffects!.shift()
+      nextEncounterEffect(game, investigator)
+      break
+    }
+    case 'recover': {
+      const before = investigator[effect.harm]
+      investigator[effect.harm] = Math.max(0, before - effect.amount)
+      game.log.push('@' + investigator.id + ' recovers ' + (before - investigator[effect.harm]) + ' ' + effect.harm)
+      game.encounterEffects!.shift()
+      nextEncounterEffect(game, investigator)
+      break
+    }
+    case 'gain': {
+      const amount = effect.amount === 'successes' ? game.encounterTestSuccesses ?? 0 : effect.amount
+      investigator[effect.resource] += amount
+      game.log.push('@' + investigator.id + ' gains ' + amount + ' ' + effect.resource)
+      advanceEncounter(game, investigator)
+      break
+    }
+    case 'blessed': {
+      const existing = investigator.assets.find(id => game.cards[id] === 'blessed')
+      if (existing === undefined) gainAsset(game, investigator, 'blessed')
+      else if (game.assets[existing].flipped) discardAsset(game, investigator, existing)
+      advanceEncounter(game, investigator)
+      break
+    }
+    case 'may-pay':
+      if (!canPay(investigator, effect.cost)) {
+        advanceEncounter(game, investigator)
+        break
+      }
+      ask(game, 'Pay the cost?', [
+        choice('TextLabel', costLabel(effect.cost), { tag: 'ChooseEncounterEffect', contents: 0 }),
+        choice('DoneLabel', 'Decline', { tag: 'SkipEncounterEffect' }),
+      ])
+      break
+    case 'choose': {
+      const choices = effect.options.flatMap(({ label, cost }, index) =>
+        !cost || canPay(investigator, cost) ? [choice('TextLabel', label, { tag: 'ChooseEncounterEffect', contents: index })] : [],
+      )
+      if (choices.length) ask(game, 'Choose one', choices)
+      else advanceEncounter(game, investigator)
+      break
+    }
+    case 'focus':
+      focusQuestion(game, investigator)
+      break
+    case 'trade-remnant':
+      ask(game, 'Spend 1 remnant to gain $3?', [
+        ...(investigator.remnants ? [choice('TextLabel', 'Spend 1 remnant', { tag: 'TradeRemnant' })] : []),
+        choice('DoneLabel', 'Continue', { tag: 'FinishEncounter' }),
+      ])
+      break
+    case 'test': {
+      game.test = { investigator: investigator.id, kind: { tag: 'EncounterTest' }, skill: effect.skill, step: 'DeterminePool', dice: [] }
+      const pool = investigatorDefs[investigator.id].skills[effect.skill]
+      ask(game, 'Roll ' + pool + ' dice', [choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' })])
+      break
+    }
+    default:
+      finishEncounter(game)
+  }
+}
+
+function advanceEncounter(game: AzathothGame, investigator: Investigator, prepend: EncounterEffect[] = []) {
+  game.encounterEffects = [...prepend, ...(game.encounterEffects?.slice(1) ?? [])]
+  nextEncounterEffect(game, investigator)
+}
+
+function canPay(investigator: Investigator, cost: EncounterCost) {
+  return cost.kind === 'delay' ? !investigator.delayed : investigator[cost.kind] >= cost.amount
+}
+
+function costLabel(cost: EncounterCost) {
+  if (cost.kind === 'delay') return 'Become delayed'
+  if (cost.kind === 'money') return 'Spend $' + cost.amount
+  return 'Spend ' + cost.amount + (cost.amount === 1 ? ' remnant' : ' remnants')
+}
+
+function chooseEncounterEffect(game: AzathothGame, investigator: Investigator, index: number) {
+  const effect = game.encounterEffects?.[0]
+  const option = effect?.kind === 'may-pay' ? { cost: effect.cost, effects: effect.then }
+    : effect?.kind === 'choose' ? effect.options[index] : undefined
+  if (!option) throw new Error('No encounter effect choice')
+  const { cost } = option
+  if (cost) {
+    if (!canPay(investigator, cost)) throw new Error('Cannot pay encounter cost')
+    if (cost.kind === 'delay') investigator.delayed = true
+    else investigator[cost.kind] -= cost.amount
+    game.log.push('@' + investigator.id + ' pays: ' + costLabel(cost))
+  }
+  advanceEncounter(game, investigator, option.effects)
+}
+
+function rollDie(game: AzathothGame) {
+  const roll = drawInt(game.seed ?? String(randomInt(0, 2 ** 30 + 1)), 1, 6)
+  game.seed = roll.seed
+  return { value: roll.value }
+}
+
+function rollEncounterTest(game: AzathothGame, investigator: Investigator) {
+  const effect = game.encounterEffects?.[0]
+  const test = game.test
+  if (effect?.kind !== 'test' || !test) throw new Error('Missing encounter test')
+  test.dice = Array.from({ length: investigatorDefs[investigator.id].skills[effect.skill] }, () => rollDie(game))
+  test.step = 'ManipulateDice'
+  askForRerolls(game, investigator)
+}
+
+function askForRerolls(game: AzathothGame, investigator: Investigator) {
+  const choices = [choice('DoneLabel', 'Finish test', { tag: 'FinishEncounterTest' })]
+  if (game.test?.dice.length) {
+    for (const skill of skills) {
+      if (investigator.focus[skill]) choices.push(choice('SkillLabel', skill, {
+        tag: 'SpendForReroll', contents: { kind: 'focus', skill },
+      }))
+    }
+    if (investigator.clues > 0) choices.push(choice('TextLabel', 'Spend a clue to reroll a die', {
+      tag: 'SpendForReroll', contents: { kind: 'clue' },
+    }))
+  }
+  ask(game, 'Modify your dice', choices)
+}
+
+function discardAsset(game: AzathothGame, investigator: Investigator, card: number) {
+  investigator.assets = investigator.assets.filter(id => id !== card)
+  delete game.assets[card]
+}
+
+function resolveEncounterTest(game: AzathothGame, investigator: Investigator) {
+  const effect = game.encounterEffects?.[0]
+  const test = game.test
+  if (effect?.kind !== 'test' || !test) throw new Error('Missing encounter test')
+  test.step = 'TestResolved'
+  const blessed = investigator.assets.find(id => game.cards[id] === 'blessed')
+  const cursed = blessed !== undefined && game.assets[blessed].flipped
+  const threshold = cursed ? 6 : blessed === undefined ? 5 : 4
+  const successes = test.dice.filter(die => die.value >= threshold).length
+  const passed = successes > 0
+  game.encounterTestSuccesses = successes
+  if (blessed !== undefined && passed === cursed) discardAsset(game, investigator, blessed)
+  game.log.push('@' + investigator.id + (passed ? ' passes' : ' fails') + ' the ' + effect.skill + ' test')
+  ask(game, passed ? 'Test passed' : 'Test failed', [choice('DoneLabel', 'Continue', { tag: 'ContinueEncounterTest' })])
+}
+
+function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
+  const effect = game.encounterEffects?.[0]
+  if (effect?.kind !== 'test') throw new Error('Missing encounter test')
+  const legacyReward: EncounterEffect[] = effect.reward === 'remnant' ? [{ kind: 'gain', resource: 'remnants', amount: 1 }]
+    : effect.reward === 'blessed' ? [{ kind: 'blessed' }] : []
+  const branch = game.encounterTestSuccesses ? effect.onPass ?? legacyReward : effect.onFail ?? []
+  game.test = null
+  advanceEncounter(game, investigator, branch)
+}
+
+function actionTurn(game: AzathothGame, investigator: Investigator) {
+  if (investigator.actionsTaken >= 2) {
+    beginMonsterPhase(game, investigator)
+    return
+  }
+  const actions: Action[] = ['GatherResources', 'Focus', 'Move']
+  ask(game, 'Choose an action', [
+    ...actions.filter(action => !investigator.performed.includes(action)).map(action =>
+      choice('ActionLabel', action + 'Action', { tag: action }),
+    ),
+    choice('DoneLabel', 'End turn', { tag: 'EndTurn' }),
+  ])
+}
+
+function focusQuestion(game: AzathothGame, investigator: Investigator) {
+  const choices = skills.filter(skill => !investigator.focus[skill]).map(skill =>
+    choice('SkillLabel', skill, { tag: 'FocusSkill', contents: skill }),
+  )
+  if (game.bonusFocus) choices.push(choice('DoneLabel', 'Skip', { tag: 'DeclineFocus' }))
+  ask(game, 'Choose a skill to focus', choices)
+}
+
+function moveQuestion(game: AzathothGame, investigator: Investigator) {
+  const adjacent = Object.keys(game.board.borders[investigator.space ?? ''] ?? {})
+  const state: MoveState = {
+    investigator: investigator.id, remaining: game.moving - 1, paidSteps: 0, maxPaidSteps: 0,
+    voluntary: true, ignoringMonsters: false,
+  }
+  const choices = adjacent.sort().map(id =>
+    choice('SpaceLabel', id, { tag: 'MoveInvestigator', contents: [state, id] }),
+  )
+  choices.push(choice('DoneLabel', 'Finish moving', { tag: 'FinishMove' }))
+  ask(game, 'Choose an adjacent space', choices)
+}
+
+function perform(investigator: Investigator, action: Action) {
+  investigator.performed.push(action)
+  investigator.actionsTaken++
+}
+
+export function answerAzathoth(game: AzathothGame, player: number, index: number) {
+  return submitChoice<Command, AzathothGame>(game, player, index, dispatch)
+}
+
+function dispatch(game: AzathothGame, command: Command) {
+  if (command.tag === 'SelectInvestigator') {
+    const id = command.contents
+    const investigator: Investigator = {
+      id, player: game.leader, status: 'Joining', space: null, money: 3, damage: 0, horror: 0,
+      clues: 0, remnants: 0, assets: [], focus: {}, active: false, delayed: false,
+      actionsTaken: 0, performed: [],
+    }
+    game.players[0].investigator = id
+    game.investigators[id] = investigator
+    game.log.push(investigatorDefs[id].name + ' joins the investigation')
+    const [required, ...options] = starting[id]
+    gainAsset(game, investigator, required)
+    ask(game, 'Choose a starting possession', options.map(code =>
+      choice('CardCodesLabel', [cards[code][0], [code]], { tag: 'GainStartingPossession', contents: code }),
+    ))
+    return
+  }
+
+  const investigator = game.investigators[game.players[0].investigator!]
+  if (!investigator) throw new Error('Missing investigator for an open question')
+  switch (command.tag) {
+    case 'GainStartingPossession':
+      gainAsset(game, investigator, command.contents)
+      game.queue = [
+        { tag: 'PlaceAtStartingSpace' },
+        ...(game.scenarioEvents ? [
+          { tag: 'SpawnInitialClue' }, { tag: 'SpawnInitialClue' }, { tag: 'SpawnInitialClue' },
+          ...printedDoomSpaces.map(contents => ({ tag: 'PlaceInitialDoom', contents }) as const),
+          { tag: 'SpreadInitialDoom' }, { tag: 'AddInitialCodex' },
+        ] as const : []),
+        { tag: 'BeginActionPhase' }, ...game.queue ?? [],
+      ]
+      break
+    case 'SpawnInitialClue':
+      spawnInitialClue(game)
+      break
+    case 'ClearActiveCard':
+      if (game.activeCard === command.contents) game.activeCard = null
+      break
+    case 'PlaceInitialDoom':
+      game.board.spaces[command.contents].doom++
+      break
+    case 'SpreadInitialDoom':
+      spreadInitialDoom(game)
+      break
+    case 'AddInitialCodex':
+      for (const [number, code] of [[2, 'archive-2'], [3, 'archive-3']] as const) {
+        game.codex.push({ number, card: addCard(game, code), flipped: false, tokens: {} })
+      }
+      break
+    case 'PlaceAtStartingSpace':
+      investigator.space = 'train-station'
+      investigator.status = 'Playing'
+      break
+    case 'BeginActionPhase':
+      investigator.active = true
+      game.turn = investigator.id
+      game.phase = 'ActionPhase'
+      game.phasesEntered = ['ActionPhase']
+      game.round = 1
+      game.log.push('Round 1')
+      actionTurn(game, investigator)
+      break
+    case 'GatherResources':
+      perform(investigator, 'GatherResources')
+      investigator.money++
+      game.log.push('@' + investigator.id + ' gains 1 dollar')
+      game.bonusFocus = investigator.id === 'daniela-reyes'
+      if (game.bonusFocus) focusQuestion(game, investigator)
+      else actionTurn(game, investigator)
+      break
+    case 'Focus':
+      perform(investigator, 'Focus')
+      focusQuestion(game, investigator)
+      break
+    case 'FocusSkill': {
+      const focused = Object.keys(investigator.focus) as Skill[]
+      if (focused.length >= (investigatorDefs[investigator.id].focusLimit ?? 0)) {
+        ask(game, 'Choose a focus token to replace', focused.map(skill =>
+          choice('SkillLabel', skill, { tag: 'DropFocus', contents: [skill, command.contents] }),
+        ))
+      } else {
+        gainFocus(game, investigator, command.contents)
+      }
+      break
+    }
+    case 'DropFocus':
+      delete investigator.focus[command.contents[0]]
+      gainFocus(game, investigator, command.contents[1])
+      break
+    case 'DeclineFocus':
+      game.bonusFocus = false
+      actionTurn(game, investigator)
+      break
+    case 'Move':
+      perform(investigator, 'Move')
+      game.moving = 2
+      moveQuestion(game, investigator)
+      break
+    case 'MoveInvestigator': {
+      investigator.space = command.contents[1]
+      game.log.push('@' + investigator.id + ' moves to ' + game.board.spaces[investigator.space].name)
+      const ready = Object.values(game.monsters).filter(m => m.space === investigator.space && m.state.tag === 'Ready')
+      for (const monster of ready) {
+        monster.state = { tag: 'Engaged', contents: [investigator.id] }
+        game.log.push('Robed Figure engages ' + investigatorDefs[investigator.id].name)
+      }
+      game.moving = ready.length ? 0 : game.moving - 1
+      if (game.moving > 0) moveQuestion(game, investigator)
+      else actionTurn(game, investigator)
+      break
+    }
+    case 'FinishMove':
+      game.moving = 0
+      actionTurn(game, investigator)
+      break
+    case 'EndTurn':
+    case 'ContinueToMonsters':
+      beginMonsterPhase(game, investigator)
+      break
+    case 'ActivateMonster':
+      game.activatedMonsters!.push(command.contents)
+      monsterStep(game, investigator, command.contents, 2)
+      break
+    case 'MoveMonsterTo': {
+      const [card, space, remaining] = command.contents
+      placeMonster(game, investigator, card, space)
+      monsterStep(game, investigator, card, remaining)
+      break
+    }
+    case 'MonsterAttacks':
+      attack(game, investigator, command.contents)
+      nextAttack(game, investigator)
+      break
+    case 'ResolveEncounter':
+      nextEncounterEffect(game, investigator)
+      break
+    case 'RollEncounterTest':
+      rollEncounterTest(game, investigator)
+      break
+    case 'SpendForReroll':
+      ask(game, 'Choose a die to reroll', game.test!.dice.map((die, index) =>
+        choice('DieLabel', [index, die.value], { tag: 'RerollDie', contents: [command.contents, index] }),
+      ))
+      break
+    case 'RerollDie': {
+      const [cost, index] = command.contents
+      if (cost.kind === 'clue') investigator.clues--
+      else if (investigator.focus[cost.skill] === 1) delete investigator.focus[cost.skill]
+      else investigator.focus[cost.skill]!--
+      game.test!.dice[index] = rollDie(game)
+      if (cost.kind === 'focus' && investigator.assets.some(id => game.cards[id] === 'ace-of-swords')) {
+        ask(game, 'Ace of Swords: recover one sanity?', [
+          choice('TextLabel', 'Recover one sanity', { tag: 'AceOfSwords', contents: true }),
+          choice('DoneLabel', 'Skip', { tag: 'AceOfSwords', contents: false }),
+        ])
+      } else askForRerolls(game, investigator)
+      break
+    }
+    case 'AceOfSwords':
+      if (command.contents) investigator.horror = Math.max(0, investigator.horror - 1)
+      askForRerolls(game, investigator)
+      break
+    case 'FinishEncounterTest':
+      resolveEncounterTest(game, investigator)
+      break
+    case 'ContinueEncounterTest':
+      continueEncounterTest(game, investigator)
+      break
+    case 'ChooseEncounterEffect':
+      chooseEncounterEffect(game, investigator, command.contents)
+      break
+    case 'SkipEncounterEffect':
+      advanceEncounter(game, investigator)
+      break
+    case 'TradeRemnant':
+      investigator.remnants--
+      investigator.money += 3
+      game.log.push('@' + investigator.id + ' spends 1 remnant and gains $3')
+      finishEncounter(game)
+      break
+    case 'FinishEncounter':
+      finishEncounter(game)
+      break
+  }
+}
+
+function gainFocus(game: AzathothGame, investigator: Investigator, skill: Skill) {
+  investigator.focus[skill] = 1
+  game.log.push('@' + investigator.id + ' focuses ' + skill)
+  game.bonusFocus = false
+  if (game.encounter) {
+    game.encounterEffects!.shift()
+    nextEncounterEffect(game, investigator)
+  } else {
+    actionTurn(game, investigator)
+  }
+}
+
+export function azathothView(state: AzathothGame) {
+  const decks = {
+    neighborhoods: state.scenarioEvents?.neighborhoods ?? (state.encounterDecks ? { northside: state.encounterDecks.northside } : {}),
+    street: state.encounterDecks?.street ?? [], travelRoute: [], threshold: [], mysteries: {},
+    event: state.scenarioEvents?.deck ?? [], eventDiscard: state.scenarioEvents?.discard ?? [],
+    monster: state.monsterDeck ?? [], headline: [], headlineDiscard: [], item: [], ally: [], spell: [], display: [], anomaly: [],
+    terror: [], special: [], starting: [], conditions: [], archive: [], investigation: [], setAside: [], removed: [],
+  }
+  return {
+    game: { ...state, decks },
+    cardCodes: state.cards,
+    cardNames: Object.fromEntries(Object.entries(state.cards).map(([id, code]) => [id, cardName(code)])),
+    eventNeighborhoods: Object.fromEntries(Object.entries(state.cards).flatMap(([id, code]) =>
+      Object.hasOwn(azathothEvents, code) ? [[id, eventDefinition(state, Number(id)).neighborhood]] : [],
+    )),
+    unstable: [unstableSpace(state)],
+    massive: [],
+    monsterHealth: Object.fromEntries(Object.keys(state.monsters).map(id =>
+      [id, azathothMonsters[state.cards[id] as AzathothMonsterCode].health],
+    )),
+    actionAllowance: Object.fromEntries(Object.keys(state.investigators).map(id => [id, 2])),
+  }
+}

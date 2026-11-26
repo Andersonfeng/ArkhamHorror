@@ -45,6 +45,12 @@ watch(openBox, () => {
 const picked = computed<ScenarioInfo | null>(
   () => props.catalog.scenarios.find((sc) => sc.code === choice.scenario) ?? null,
 )
+const preview = computed(() => picked.value?.preview)
+watch(preview, (note) => {
+  if (!note) return
+  choice.seats = 1
+  choice.mode = 'StandardMode'
+})
 /* The base game is always in play, so it is never offered. Any other box the
 engine has cards for can lend its content to a scenario from elsewhere -- Dead
 of Night's monsters and encounters in a Core Set scenario, say. */
@@ -177,7 +183,7 @@ async function submit() {
           <div class="ng-title">Number of seats</div>
           <div class="ng-seg" style="--n: 6">
             <template v-for="n in [1, 2, 3, 4, 5, 6]" :key="n">
-              <input :id="`ngP${n}`" v-model="choice.seats" type="radio" name="seats" :value="n" /><label :for="`ngP${n}`">{{
+              <input :id="`ngP${n}`" v-model="choice.seats" type="radio" name="seats" :value="n" :disabled="!!preview && n !== 1" /><label :for="`ngP${n}`">{{
                 n
               }}</label>
             </template>
@@ -189,7 +195,7 @@ async function submit() {
           <div class="ng-title">Game mode</div>
           <div class="ng-seg" style="--n: 3">
             <template v-for="[v, l] in GAME_MODES" :key="v">
-              <input :id="`ngM${v}`" v-model="choice.mode" type="radio" name="mode" :value="v" /><label :for="`ngM${v}`">{{
+              <input :id="`ngM${v}`" v-model="choice.mode" type="radio" name="mode" :value="v" :disabled="!!preview && v !== 'StandardMode'" /><label :for="`ngM${v}`">{{
                 l
               }}</label>
             </template>
@@ -220,8 +226,9 @@ async function submit() {
         </div>
 
         <div class="ng-actions table-actions">
+          <p v-if="preview" class="ng-note">{{ preview }}</p>
           <button id="ngStart" class="primary" type="submit" :disabled="busy || !picked">
-            {{ picked ? `Play ${picked.name}` : 'Pick a scenario' }}
+            {{ preview ? 'Start preview' : picked ? `Play ${picked.name}` : 'Pick a scenario' }}
           </button>
         </div>
         <div id="setupError" class="err">{{ error }}</div>

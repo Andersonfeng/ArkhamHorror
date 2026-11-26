@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { answerAzathoth, azathothView, newAzathothGame } from '../src/azathoth.ts'
+
+function choose(game, tag, contents) {
+  const index = game.questions[1].choices.findIndex(choice =>
+    choice.messages[0].tag === tag &&
+    (contents === undefined || JSON.stringify(choice.label.contents) === JSON.stringify(contents)),
+  )
+  assert.notEqual(index, -1)
+  assert.ok(answerAzathoth(game, 1, index))
+}
+
+function encounterAt(space) {
+  const game = newAzathothGame(1, '1')
+  choose(game, 'SelectInvestigator', 'agnes-baker')
+  choose(game, 'GainStartingPossession')
+  for (let i = 0; i < 3; i++) choose(game, 'ClearActiveCard')
+  game.monsters = {}
+  game.investigators['agnes-baker'].space = space
+  choose(game, 'EndTurn')
+  assert.equal(game.phase, 'EncounterPhase')
+  return game
+}
+
+test('draws Street 5 from its deck and resolves the residential recovery and focus', () => {
+  const game = encounterAt('downtown--merchant-district')
+  assert.equal(game.cards[game.encounter.card], 'street-05')
+  assert.deepEqual(game.encounterDecks.street, [])
+  game.investigators['agnes-baker'].horror = 2
+  choose(game, 'ResolveEncounter')
+  assert.equal(game.investigators['agnes-baker'].horror, 1)
+  choose(game, 'FocusSkill', 'Will')
+  assert.equal(game.investigators['agnes-baker'].focus.Will, 1)
+  assert.equal(game.phase, 'MythosPhase')
+  assert.equal(game.encounterDecks.street.length, 1)
+})
+
+test('rolls the Northside 5 Train Station test and grants Blessed on success', () => {
+  const game = encounterAt('train-station')
+  assert.equal(game.cards[game.encounter.card], 'northside-05')
+  choose(game, 'ResolveEncounter')
+  assert.equal(game.test.skill, 'Will')
+  choose(game, 'RollEncounterTest')
+  assert.equal(game.test.dice.length, 3)
+  const passed = game.test.dice.some(die => die.value >= 5)
+  const investigator = game.investigators['agnes-baker']
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(investigator.assets.some(id => game.cards[id] === 'blessed'), passed)
+  assert.equal(game.phase, 'MythosPhase')
+})
+
+test('reaches a real street encounter from a new table without replacing the board or monsters', () => {
+  const game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'agnes-baker')
+  choose(game, 'GainStartingPossession')
+  for (let i = 0; i < 3; i++) choose(game, 'ClearActiveCard')
+  choose(game, 'Move')
+  choose(game, 'MoveInvestigator', 'northside--merchant-district')
+  choose(game, 'FinishMove')
+  choose(game, 'EndTurn')
+  while (game.phase === 'MonsterPhase') {
+    assert.ok(answerAzathoth(game, 1, 0))
+  }
+  assert.equal(game.phase, 'EncounterPhase')
+  assert.equal(game.cards[game.encounter.card], 'street-05')
+  choose(game, 'ResolveEncounter')
+  assert.equal(game.phase, 'MythosPhase')
+})
+
+test('seeded setup pauses on the three top event draws and spreads doom from the bottom', () => {
+  let game = newAzathothGame(1, '0')
+  const initial = azathothView(game).game.decks.event
+  assert.equal(initial.length, 24)
+  assert.equal(new Set(initial).size, 24)
+  assert.equal(game.codex.length, 0)
+  choose(game, 'SelectInvestigator', 'agnes-baker')
+  choose(game, 'GainStartingPossession')
+  for (const card of initial.slice(0, 3)) {
+    assert.equal(game.phase, 'SetupPhase')
+    assert.equal(game.activeCard, card)
+    const hood = azathothView(game).eventNeighborhoods[card]
+    assert.ok(game.scenarioEvents.neighborhoods[hood].includes(card))
+    game = JSON.parse(JSON.stringify(game))
+    choose(game, 'ClearActiveCard')
+  }
+  const view = azathothView(game)
+  assert.equal(game.phase, 'ActionPhase')
+  assert.equal(game.activeCard, null)
+  assert.deepEqual(view.game.decks.event, initial.slice(3, -1))
+  assert.deepEqual(view.game.decks.eventDiscard, initial.slice(-1))
+  assert.equal(Object.values(game.board.neighborhoods).reduce((sum, location) => sum + location.clues, 0), 3)
+  assert.equal(Object.values(game.board.spaces).reduce((sum, location) => sum + location.doom, 0), 6)
+  assert.deepEqual(view.unstable, ['black-cave'])
+  assert.deepEqual(game.codex.map(entry => entry.number), [2, 3])
+})
+
+test('event 17 trades a remnant after awarding the clue and moves to the event discard', () => {
+  const game = eventEncounter('aoa-event-17', 'arkham-advertiser', 'agnes-baker', undefined, false)
+  const investigator = game.investigators['agnes-baker']
+  investigator.remnants = 1
+  const location = game.board.neighborhoods.northside
+  const before = location.clues
+  const card = game.encounter.card
+  assert.equal(game.cards[card], 'aoa-event-17')
+  choose(game, 'ResolveEncounter')
+  assert.equal(investigator.clues, 1)
+  assert.equal(location.clues, before - 1)
+  choose(game, 'TradeRemnant')
+  assert.equal(investigator.remnants, 0)
+  assert.equal(investigator.money, 6)
+  assert.equal(game.scenarioEvents.discard[0], card)
+  assert.deepEqual(azathothView(game).unstable, ['train-station'])
+})
+
+test('an event that awards no neighborhood clue is shuffled back instead of discarded', () => {
+  const game = eventEncounter('aoa-event-17', 'arkham-advertiser', 'agnes-baker', undefined, false)
+  game.board.neighborhoods.northside.clues = 0
+  const card = game.encounter.card
+  choose(game, 'ResolveEncounter')
+  choose(game, 'FinishEncounter')
+  assert.ok(game.scenarioEvents.neighborhoods.northside.slice(0, 3).includes(card))
+  assert.ok(!game.scenarioEvents.discard.includes(card))
+})
+
+function eventEncounter(code, space, investigator = 'agnes-baker', startingItem, resolve = true) {
+  const game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', investigator)
+  choose(game, 'GainStartingPossession', startingItem)
+  for (let i = 0; i < 3; i++) choose(game, 'ClearActiveCard')
+  game.monsters = {}
+  game.investigators[investigator].space = space
+  const location = game.board.spaces[space].neighborhood
+  const card = Number(Object.keys(game.cards).find(id => game.cards[id] === code))
+  game.scenarioEvents.deck = game.scenarioEvents.deck.filter(id => id !== card)
+  game.scenarioEvents.discard = game.scenarioEvents.discard.filter(id => id !== card)
+  for (const [id, deck] of Object.entries(game.scenarioEvents.neighborhoods)) {
+    game.scenarioEvents.neighborhoods[id] = deck.filter(id => id !== card)
+  }
+  game.scenarioEvents.neighborhoods[location] = [card]
+  game.board.neighborhoods[location].clues = 1
+  choose(game, 'EndTurn')
+  if (resolve) choose(game, 'ResolveEncounter')
+  return game
+}
+
+test('mounts two distinct Robed Figures and builds the seeded Core Set monster deck', () => {
+  const game = newAzathothGame(1, '4')
+  const sameSeed = newAzathothGame(1, '4')
+  assert.deepEqual(game.monsters, sameSeed.monsters)
+  assert.deepEqual(game.monsterDeck, sameSeed.monsterDeck)
+  const placed = Object.values(game.monsters)
+  assert.deepEqual(placed.map(monster => monster.space).sort(), ['black-cave', 'independence-square'])
+  assert.ok(placed.every(monster => game.cards[monster.card] === 'robed-figure'))
+  const deck = azathothView(game).game.decks.monster
+  assert.ok(placed.every(monster => !deck.includes(monster.card)))
+  const counts = Object.fromEntries([...new Set(deck.map(id => game.cards[id]))].map(code =>
+    [code, deck.filter(id => game.cards[id] === code).length],
+  ))
+  assert.deepEqual(counts, {
+    'abyssal-servant': 1, 'eyeless-watcher': 1, 'high-priest': 1, 'hooded-stalker': 2,
+    'occult-ritualist': 2, 'robed-figure': 1, 'swift-byakhee': 1,
+  })
+})
+
+test('event 7 continues to its test after declining the paid recovery', () => {
+  const game = eventEncounter('aoa-event-07', 'hibbs-roadhouse')
+  const investigator = game.investigators['agnes-baker']
+  assert.equal(game.questions[1].prompt, 'Pay the cost?')
+  choose(game, 'SkipEncounterEffect')
+  assert.equal(game.test.skill, 'Observation')
+  assert.equal(investigator.money, 3)
+  choose(game, 'RollEncounterTest')
+  const success = game.test.dice.some(die => die.value >= 5)
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(investigator.clues, Number(success))
+})
+
+test('event 10 offers the affordable bribe and then recovers sanity and transfers the clue', () => {
+  const game = eventEncounter('aoa-event-10', 'tick-tock-club')
+  const investigator = game.investigators['agnes-baker']
+  investigator.horror = 4
+  choose(game, 'ChooseEncounterEffect', 'Spend $1')
+  assert.equal(investigator.money, 2)
+  assert.equal(investigator.horror, 1)
+  assert.equal(investigator.clues, 1)
+  assert.equal(game.phase, 'MythosPhase')
+})
+
+test('a focus reroll chooses one die, spends the token, and opens the Ace of Swords reaction', () => {
+  let game = eventEncounter('aoa-event-06', 'arkham-advertiser', 'daniela-reyes', ['Ace of Swords', ['ace-of-swords']])
+  const investigator = game.investigators['daniela-reyes']
+  investigator.focus.Lore = 1
+  investigator.horror = 2
+  choose(game, 'RollEncounterTest')
+  choose(game, 'SpendForReroll', 'Lore')
+  game = JSON.parse(JSON.stringify(game))
+  const before = game.seed
+  choose(game, 'RerollDie')
+  assert.notEqual(game.seed, before)
+  assert.equal(game.investigators['daniela-reyes'].focus.Lore, undefined)
+  choose(game, 'AceOfSwords', 'Recover one sanity')
+  assert.equal(game.investigators['daniela-reyes'].horror, 1)
+  assert.equal(game.questions[1].prompt, 'Modify your dice')
+})

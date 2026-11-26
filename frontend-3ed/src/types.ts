@@ -17,6 +17,7 @@ export interface ScenarioInfo {
   expansion: string
   playable: boolean
   anomalySet: string | null
+  preview?: string
 }
 
 export interface InvestigatorDef {

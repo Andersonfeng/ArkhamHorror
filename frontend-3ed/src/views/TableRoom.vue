@@ -71,9 +71,8 @@ const free = computed(() => seats.value.filter((s) => !s.username))
 const allFilled = computed(() => seats.value.length > 0 && free.value.length === 0)
 const started = computed(() => !!tv.value?.started)
 // tables made since the lobby picked a scenario say which one they are playing
-const scenarioName = computed(
-  () => props.catalog.scenarios.find((sc) => sc.code === tv.value?.options.scenario)?.name ?? null,
-)
+const scenario = computed(() => props.catalog.scenarios.find((sc) => sc.code === tv.value?.options.scenario))
+const scenarioName = computed(() => scenario.value?.name ?? null)
 
 async function act(f: () => Promise<unknown>) {
   if (busy.value) return
@@ -153,10 +152,10 @@ const confirmClose = () => {
                 <em v-else class="waiting">Open</em>
               </span>
               <button v-if="!s.username" :disabled="busy" @click="join(s.player)">Sit here</button>
-              <button v-else-if="ctx.isMine(s.player)" :disabled="busy" @click="leaveSeat(s.player)">Leave seat</button>
+              <button v-else-if="!scenario?.preview && ctx.isMine(s.player)" :disabled="busy" @click="leaveSeat(s.player)">Leave seat</button>
             </li>
           </ol>
-          <p class="ng-note">You may hold several seats to play more than one investigator.</p>
+          <p class="ng-note">{{ scenario?.preview ?? 'You may hold several seats to play more than one investigator.' }}</p>
         </div>
         <div class="ng-actions table-actions">
           <button v-if="free.length" class="primary" :disabled="busy" @click="join()">

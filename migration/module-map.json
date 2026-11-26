@@ -1,0 +1,127 @@
+{
+  "backend/ah3e/library/AH3e/Content/Core/ApproachOfAzathoth.hs": {
+    "ts": ["backend-node/src/azathoth-board.ts", "backend-node/src/azathoth-events.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Event encounter effects", "Full encounter and other decks", "Codex effects and endings", "Complete scenario setup and seeded trace"]
+  },
+  "backend/ah3e/library/AH3e/Content/Core/Investigators.hs": {
+    "ts": ["backend-node/src/investigators.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Starting loadouts for other investigators", "Investigator and signature card rules"]
+  },
+  "backend/ah3e/library/AH3e/Content/Core/NeighborhoodCards.hs": {
+    "ts": ["backend-node/src/encounters.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["All locations and encounters outside the supported Northside 5 branches"]
+  },
+  "backend/ah3e/library/AH3e/Content/Scenarios.hs": {
+    "ts": ["backend-node/src/catalog.ts"],
+    "status": "implemented",
+    "runtime": "integrated",
+    "tests": "passing"
+  },
+  "backend/ah3e/library/AH3e/Content/StreetCards.hs": {
+    "ts": ["backend-node/src/encounters.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Street cards 1–4 and 6–8", "Recovery targeting and full test rules"]
+  },
+  "backend/ah3e/library/AH3e/Content/Tiles.hs": {
+    "ts": ["backend-node/src/azathoth-board.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["General map assembly", "Thresholds, hazards, travel routes, mystery tiles", "Other scenarios and expansions"]
+  },
+  "backend/ah3e/library/AH3e/Engine/Run.hs": {
+    "ts": ["backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Complete message dispatcher", "Remaining actions and phases", "Trigger windows and effects"]
+  },
+  "backend/ah3e/library/AH3e/Engine.hs": {
+    "ts": ["backend-node/src/game-queue.ts", "backend-node/src/azathoth.ts", "backend-node/src/tables.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Debug injection and question restoration", "Full dispatcher equivalence", "Structured engine error compatibility"]
+  },
+  "backend/ah3e/library/AH3e/Engine/Monad.hs": {
+    "ts": ["backend-node/src/game-random.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["General queue and game operations", "Reference execution for seeded game traces", "All random consumers"]
+  },
+  "backend/ah3e/library/AH3e/Engine/Helpers.hs": {
+    "ts": ["backend-node/src/game-deck.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Other state and effect helpers"]
+  },
+  "backend/ah3e/library/AH3e/Engine/Setup.hs": {
+    "ts": ["backend-node/src/azathoth.ts", "backend-node/src/azathoth-board.ts", "backend-node/src/azathoth-monsters.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Generic board and content setup", "Remaining deck initialization and full seeded trace", "Scenario and player options"]
+  },
+  "backend/ah3e/library/AH3e/Content/Monsters.hs": {
+    "ts": ["backend-node/src/azathoth-monsters.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Complete monster registry and rules", "Spawn and behavior for the remaining monster deck", "Other scenarios and expansions"]
+  },
+  "backend/ah3e/library/AH3e/Engine/Test.hs": {
+    "ts": ["backend-node/src/azathoth.ts", "backend-node/src/encounters.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Full test timing, asset modifiers, free rerolls and nested tests", "Other test kinds and hooks"]
+  },
+  "backend/ah3e/library/AH3e/Game.hs": {
+    "ts": ["backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Complete serializable game state and legacy save compatibility"]
+  },
+  "backend/ah3e/library/AH3e/Message.hs": {
+    "ts": ["backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Full message vocabulary", "Queue, dispatch and interaction compatibility"]
+  },
+  "backend/ah3e/library/AH3e/View.hs": {
+    "ts": ["backend-node/src/azathoth.ts", "backend-node/src/catalog.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Full catalog", "Full game view projections"]
+  },
+  "backend/arkham-api/library/Api/Handler/ThirdEdition.hs": {
+    "ts": ["backend-node/src/standalone.ts", "backend-node/src/tables.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Multiplayer", "Import and export", "Debug", "Original API and persistence compatibility"]
+  },
+  "backend/arkham-api/library/ThirdEdition/Store.hs": {
+    "ts": ["backend-node/src/tables.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Original table format and migration", "Multiplayer", "Full history semantics"]
+  }
+}

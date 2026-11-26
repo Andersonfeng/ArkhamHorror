@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "modules": 10141,
+  "statuses": {
+    "pending": 10123,
+    "in-progress": 0,
+    "partial": 17,
+    "implemented": 1,
+    "verified": 0,
+    "blocked": 0,
+    "not-applicable": 0
+  },
+  "runtimeIntegrated": 1,
+  "equivalenceVerified": 0
+}

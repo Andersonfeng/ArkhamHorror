@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "workflow": [
+    {
+      "id": "reference-runtime-unavailable",
+      "status": "blocked",
+      "scope": "reference-execution",
+      "reason": "GHC, Stack and Cabal are absent from PATH and Docker Engine was unavailable on inspection.",
+      "resolution": "Recover the reference toolchain or a runnable Haskell service. Source-guided work and TypeScript tests can continue."
+    }
+  ]
+}

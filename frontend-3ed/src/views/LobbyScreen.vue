@@ -16,6 +16,7 @@ const mine = ref<TableSummary[]>([])
 const error = ref('')
 const loading = ref(true)
 const showNew = ref(false)
+const supportsImport = computed(() => catalog.value?.scenarios.some((scenario) => scenario.playable && !scenario.preview))
 const busy = ref<string | null>(null)
 const closedNotice = computed(() => (typeof route.query.closed === 'string' ? route.query.closed : null))
 
@@ -139,7 +140,7 @@ onUnmounted(() => {
         </div>
         <div class="lobby-hero-buttons">
           <button class="primary lobby-start" :disabled="!catalog" @click="showNew = true">New game</button>
-          <button :disabled="busy === 'import'" @click="fileInput?.click()">
+          <button v-if="supportsImport" :disabled="busy === 'import'" @click="fileInput?.click()">
             {{ busy === 'import' ? 'Loading…' : 'Load game' }}
           </button>
           <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="loadFile" />

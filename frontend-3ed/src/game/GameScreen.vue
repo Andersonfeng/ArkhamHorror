@@ -21,6 +21,7 @@ const ctx = useGame()
 const g = computed(() => ctx.game.value!)
 const tv = computed(() => ctx.tv.value!)
 const inGame = computed(() => g.value.scenario !== null)
+const isPreview = computed(() => ctx.catalog.scenarios.some((sc) => sc.code === g.value.scenario && sc.preview))
 /* Picking investigators there is nothing on the table to look at, so the board,
 the cup, the codex and the deck row stand down and the choice takes the room. */
 // an investigator label alone is not enough: "Take your turn" wears one too
@@ -185,7 +186,7 @@ const close = () => {
     >
       Log<span v-if="ctx.logUnread.value" id="logUnread">&nbsp;{{ ctx.logUnread.value > 99 ? '99+' : ctx.logUnread.value }}</span>
     </button>
-    <BugTools />
+    <BugTools v-if="!isPreview" />
     <button v-if="ctx.isHost.value" id="abandon" @click="close">Close game</button>
   </header>
   <LogPanel />

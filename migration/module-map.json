@@ -104,11 +104,11 @@
     "remaining": ["Casting, spell effects and expansion data"]
   },
   "backend/ah3e/library/AH3e/Content/Headlines.hs": {
-    "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],
+    "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/headlines.ts", "backend-node/src/azathoth.ts"],
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Headline and rumor resolution, expansion data"]
+    "remaining": ["Remaining Core Set headline effects and rumor resolution", "Shared trigger parity and expansion headlines"]
   },
   "backend/ah3e/library/AH3e/Engine/Test.hs": {
     "ts": ["backend-node/src/azathoth.ts", "backend-node/src/encounters.ts"],

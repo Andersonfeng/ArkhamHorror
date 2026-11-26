@@ -9,6 +9,7 @@ import { drawInt, shuffleCards } from './game-random.ts'
 import { submitChoice } from './game-queue.ts'
 import { drawBottom, drawTop, shuffleIntoTopTwo } from './game-deck.ts'
 import { investigatorDefs } from './investigators.ts'
+import { headlineEffects } from './headlines.ts'
 
 export const azathothCode = 'approach-of-azathoth'
 export const azathothPreview = 'TypeScript preview · Solo Standard with partial Mythos resolution'
@@ -93,6 +94,8 @@ type Command =
   | { tag: 'PlaceDoomInOrder'; contents: string[] }
   | { tag: 'PlaceMonster'; contents: [number, string] }
   | { tag: 'ContinueMonsterActivation' }
+  | { tag: 'FinishHeadline' | 'AdvanceCardEffect' }
+  | { tag: 'ResolveHeadlineSplit'; contents: [number, number] }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -146,6 +149,8 @@ export interface AzathothGame {
   activeToken?: string | null
   mythosStarted?: boolean
   pendingMythos?: string
+  headline?: { card: number; asked: boolean }
+  headlineDiscard?: number[]
   log: string[]
   sheetClues: number
   sheetDoom: number
@@ -172,8 +177,9 @@ export interface AzathothGame {
   revealedEvent?: number | null
   test?: {
     investigator: InvestigatorId
-    kind: { tag: 'EncounterTest' }
+    kind: { tag: 'EncounterTest' | 'OtherTest' }
     skill: Skill
+    modifier?: number
     step: 'DeterminePool' | 'ManipulateDice' | 'TestResolved'
     dice: { value: number }[]
   } | null
@@ -193,6 +199,7 @@ function choice(tag: string, contents: unknown, ...messages: Command[]): Choice 
 }
 
 function ask(game: AzathothGame, prompt: string, choices: Choice[]) {
+  if (game.headline) game.headline.asked = true
   game.questions = { [game.leader]: { prompt, choices } }
 }
 
@@ -355,6 +362,13 @@ function eventDeckForDraw(game: AzathothGame) {
 
 export function resumeActionPreview(game: AzathothGame) {
   if (game.status !== 'Preview complete') return
+  if (game.phase === 'MythosPhase' && game.pendingMythos === 'ReadHeadlineToken' && game.coreDrawPiles) {
+    game.status = 'InProgress'
+    ask(game, 'Continue reading the headline', [
+      choice('DoneLabel', 'Continue', { tag: 'ResolveMythosToken', contents: 'ReadHeadlineToken' }),
+    ])
+    return
+  }
   if (game.phase === 'MythosPhase' && game.pendingMythos === 'SpawnMonsterToken' && game.monsterDeck) {
     game.status = 'InProgress'
     ask(game, 'Continue the monster spawn', [
@@ -600,6 +614,7 @@ function defeatInvestigator(game: AzathothGame, investigator: Investigator) {
   investigator.active = false
   game.sheetDoom++
   game.turn = null
+  if (game.headline) discardHeadline(game)
   clearEncounter(game)
   game.status = 'Preview complete'
   game.log.push(investigatorDefs[investigator.id].name + ' is defeated')
@@ -744,12 +759,15 @@ function resolveMythosToken(game: AzathothGame, token: string) {
     case 'SpawnMonsterToken':
       spawnMonster(game)
       return
+    case 'ReadHeadlineToken':
+      readHeadline(game)
+      return
     default:
       pauseMythos(game, (mythosLabels[token] ?? token) + ' is pending migration.', token)
   }
 }
 
-function spawnMonster(game: AzathothGame) {
+function spawnMonster(game: AzathothGame, at?: string) {
   if (!game.monsterDeck) {
     pauseMythos(game, 'Monster deck setup is unavailable in this older save.', 'SpawnMonsterToken')
     return
@@ -766,7 +784,8 @@ function spawnMonster(game: AzathothGame) {
   const streets = spaces.filter(space => space.kind.tag === 'StreetSpace').map(space => space.id)
   const locations = spaces.filter(space => space.neighborhood)
   const mostDoom = Math.max(0, ...locations.map(space => space.doom))
-  const targets = definition.spawn === 'most-doom' ? locations.filter(space => space.doom === mostDoom).map(space => space.id)
+  const targets = at ? [at]
+    : definition.spawn === 'most-doom' ? locations.filter(space => space.doom === mostDoom).map(space => space.id)
     : definition.spawn === 'unstable' ? [unstableSpace(game)].filter(space => game.board.spaces[space])
       : investigator?.space ? closestSpaces(game.board.borders, investigator.space, streets) : streets
   if (targets.length === 0) {
@@ -780,6 +799,51 @@ function spawnMonster(game: AzathothGame) {
   ask(game, 'Choose where the monster spawns', targets.map(space =>
     choice('SpaceLabel', space, { tag: 'PlaceMonster', contents: [card, space] }),
   ))
+}
+
+function readHeadline(game: AzathothGame) {
+  if (!game.coreDrawPiles) {
+    pauseMythos(game, 'Headline deck setup is unavailable in this older save.', 'ReadHeadlineToken')
+    return
+  }
+  game.pendingMythos = undefined
+  const drawn = drawTop(game.coreDrawPiles.headline)
+  if (!drawn) {
+    placeSheetDoom(game)
+    return
+  }
+  game.coreDrawPiles.headline = drawn.rest
+  game.activeCard = drawn.card
+  game.headline = { card: drawn.card, asked: false }
+  game.log.push('Headline: ' + cardName(game.cards[drawn.card]))
+  const id = game.players[0].investigator
+  const investigator = id && game.investigators[id]
+  if (!investigator) throw new Error('A headline requires an investigator')
+  const location = game.board.spaces[investigator.space ?? '']
+  const neighborhood = location?.neighborhood ? game.board.neighborhoods[location.neighborhood] : undefined
+  const effects = headlineEffects(game.cards[drawn.card], {
+    doom: location?.doom ?? 0,
+    neighborhoodMonsters: Object.values(game.monsters).filter(enemy => neighborhood?.spaces.includes(enemy.space)).length,
+    neighborhoodClues: neighborhood?.clues ?? 0,
+    clues: investigator.clues,
+  })
+  if (effects === undefined) {
+    pauseMythos(game, cardName(game.cards[drawn.card]) + ' headline effect is pending migration.',
+      'headline:' + game.cards[drawn.card])
+    return
+  }
+  game.encounterEffects = effects
+  nextEncounterEffect(game, investigator)
+}
+
+function discardHeadline(game: AzathothGame) {
+  const headline = game.headline!
+  game.headlineDiscard = [headline.card, ...(game.headlineDiscard ?? [])]
+  if (game.activeCard === headline.card) game.activeCard = null
+  game.headline = undefined
+  game.encounterEffects = []
+  game.encounterTestSuccesses = undefined
+  game.test = null
 }
 
 function placeDoomInOrder(game: AzathothGame, spaces: string[]) {
@@ -877,11 +941,38 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       promptRecovery(game, investigator, effect)
       break
     case 'harm':
-      promptHarm(game, investigator, {
-        source: cardName(game.cards[game.encounter!.card]),
-        damage: effect.damage, horror: effect.horror, resume: 'encounter',
-      }, 'damage')
+      applyCardHarm(game, investigator, effect.damage, effect.horror)
       break
+    case 'test-harm': {
+      const harm = Math.max(0, effect.amount - (game.encounterTestSuccesses ?? 0))
+      applyCardHarm(game, investigator, effect.stat === 'damage' ? harm : 0, effect.stat === 'horror' ? harm : 0)
+      break
+    }
+    case 'split-rolled-harm': {
+      const { value } = rollDie(game)
+      game.log.push('Rolled ' + value)
+      ask(game, 'Split ' + value + ' between damage and horror', Array.from({ length: value + 1 }, (_, horror) =>
+        choice('TextLabel', (value - horror) + ' damage, ' + horror + ' horror',
+          { tag: 'ResolveHeadlineSplit', contents: [value - horror, horror] }),
+      ))
+      break
+    }
+    case 'doom-here':
+      if (investigator.space) {
+        game.queue = [
+          { tag: 'PlaceDoomInOrder', contents: Array<string>(effect.amount).fill(investigator.space) },
+          { tag: 'AdvanceCardEffect' }, ...(game.queue ?? []),
+        ]
+      } else advanceEncounter(game, investigator)
+      break
+    case 'spawn-monster': {
+      const at = effect.at === 'here' ? investigator.space : unstableSpace(game)
+      if (at) {
+        game.queue = [{ tag: 'AdvanceCardEffect' }, ...(game.queue ?? [])]
+        spawnMonster(game, at)
+      } else advanceEncounter(game, investigator)
+      break
+    }
     case 'gain': {
       const amount = effect.amount === 'successes' ? game.encounterTestSuccesses ?? 0 : effect.amount
       investigator[effect.resource] += amount
@@ -889,10 +980,14 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       advanceEncounter(game, investigator)
       break
     }
-    case 'blessed': {
+    case 'blessed':
+    case 'cursed': {
+      const cursed = effect.kind === 'cursed'
       const existing = investigator.assets.find(id => game.cards[id] === 'blessed')
-      if (existing === undefined) gainAsset(game, investigator, 'blessed')
-      else if (game.assets[existing].flipped) discardAsset(game, investigator, existing)
+      if (existing === undefined) {
+        gainAsset(game, investigator, 'blessed')
+        game.assets[investigator.assets.at(-1)!].flipped = cursed
+      } else if (game.assets[existing].flipped !== cursed) discardAsset(game, investigator, existing)
       advanceEncounter(game, investigator)
       break
     }
@@ -930,14 +1025,29 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       ])
       break
     case 'test': {
-      game.test = { investigator: investigator.id, kind: { tag: 'EncounterTest' }, skill: effect.skill, step: 'DeterminePool', dice: [] }
-      const pool = investigatorDefs[investigator.id].skills[effect.skill]
+      game.test = {
+        investigator: investigator.id, kind: { tag: game.headline ? 'OtherTest' : 'EncounterTest' },
+        skill: effect.skill, modifier: effect.modifier, step: 'DeterminePool', dice: [],
+      }
+      const pool = encounterTestPool(investigator, effect)
       ask(game, 'Roll ' + pool + ' dice', [choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' })])
       break
     }
     default:
-      finishEncounter(game)
+      if (!game.headline) finishEncounter(game)
+      else if (game.headline.asked) discardHeadline(game)
+      else ask(game, 'Headline read', [choice('DoneLabel', 'Continue', { tag: 'FinishHeadline' })])
   }
+}
+
+function applyCardHarm(game: AzathothGame, investigator: Investigator, damage: number, horror: number) {
+  if (damage === 0 && horror === 0) {
+    advanceEncounter(game, investigator)
+    return
+  }
+  const card = game.headline?.card ?? game.encounter?.card
+  if (card === undefined) throw new Error('No source for card harm')
+  promptHarm(game, investigator, { source: cardName(game.cards[card]), damage, horror, resume: 'encounter' }, 'damage')
 }
 
 type Acquisition = Extract<EncounterEffect, { kind: 'acquire' }>
@@ -1103,6 +1213,7 @@ function canPay(investigator: Investigator, cost: EncounterCost) {
 function costLabel(cost: EncounterCost) {
   if (cost.kind === 'delay') return 'Become delayed'
   if (cost.kind === 'money') return 'Spend $' + cost.amount
+  if (cost.kind === 'clues') return 'Spend ' + cost.amount + (cost.amount === 1 ? ' clue' : ' clues')
   return 'Spend ' + cost.amount + (cost.amount === 1 ? ' remnant' : ' remnants')
 }
 
@@ -1127,11 +1238,15 @@ function rollDie(game: AzathothGame) {
   return { value: roll.value }
 }
 
+function encounterTestPool(investigator: Investigator, effect: Extract<EncounterEffect, { kind: 'test' }>) {
+  return Math.max(1, investigatorDefs[investigator.id].skills[effect.skill] + (effect.modifier ?? 0))
+}
+
 function rollEncounterTest(game: AzathothGame, investigator: Investigator) {
   const effect = game.encounterEffects?.[0]
   const test = game.test
   if (effect?.kind !== 'test' || !test) throw new Error('Missing encounter test')
-  test.dice = Array.from({ length: investigatorDefs[investigator.id].skills[effect.skill] }, () => rollDie(game))
+  test.dice = Array.from({ length: encounterTestPool(investigator, effect) }, () => rollDie(game))
   test.step = 'ManipulateDice'
   askForRerolls(game, investigator)
 }
@@ -1185,7 +1300,9 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
   if (effect?.kind !== 'test') throw new Error('Missing encounter test')
   const legacyReward: EncounterEffect[] = effect.reward === 'remnant' ? [{ kind: 'gain', resource: 'remnants', amount: 1 }]
     : effect.reward === 'blessed' ? [{ kind: 'blessed' }] : []
-  const branch = game.encounterTestSuccesses ? effect.onPass ?? legacyReward : effect.onFail ?? []
+  const successes = game.encounterTestSuccesses ?? 0
+  const branch = successes >= 3 && effect.onThreePlus ? effect.onThreePlus
+    : successes > 0 ? effect.onPass ?? legacyReward : effect.onFail ?? []
   game.test = null
   advanceEncounter(game, investigator, branch)
 }
@@ -1427,6 +1544,15 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'ContinueHarm':
       continueHarm(game, investigator, command.contents.plan, command.contents.stat)
       break
+    case 'ResolveHeadlineSplit':
+      applyCardHarm(game, investigator, ...command.contents)
+      break
+    case 'AdvanceCardEffect':
+      advanceEncounter(game, investigator)
+      break
+    case 'FinishHeadline':
+      discardHeadline(game)
+      break
     case 'ResolveEncounter':
       nextEncounterEffect(game, investigator)
       break
@@ -1523,7 +1649,7 @@ function gainFocus(game: AzathothGame, investigator: Investigator, skill: Skill)
   investigator.focus[skill] = 1
   game.log.push('@' + investigator.id + ' focuses ' + skill)
   game.bonusFocus = false
-  if (game.encounter) {
+  if (game.encounter || game.headline) {
     game.encounterEffects!.shift()
     nextEncounterEffect(game, investigator)
   } else {
@@ -1536,7 +1662,7 @@ export function azathothView(state: AzathothGame) {
     neighborhoods: state.scenarioEvents?.neighborhoods ?? (state.encounterDecks ? { northside: state.encounterDecks.northside } : {}),
     street: state.encounterDecks?.street ?? [], travelRoute: [], threshold: [], mysteries: {},
     event: state.scenarioEvents?.deck ?? [], eventDiscard: state.scenarioEvents?.discard ?? [],
-    monster: state.monsterDeck ?? [], headline: state.coreDrawPiles?.headline ?? [], headlineDiscard: [],
+    monster: state.monsterDeck ?? [], headline: state.coreDrawPiles?.headline ?? [], headlineDiscard: state.headlineDiscard ?? [],
     item: state.coreDrawPiles?.item ?? [], ally: state.coreDrawPiles?.ally ?? [], spell: state.coreDrawPiles?.spell ?? [],
     display: state.coreDrawPiles?.display ?? [], anomaly: state.scenarioAnomalies?.deck ?? [],
     terror: [], special: [], starting: state.returnedAssets?.starting ?? [],

@@ -1,11 +1,12 @@
 export type Skill = 'Lore' | 'Influence' | 'Observation' | 'Strength' | 'Will'
-export type EncounterCost = { kind: 'money' | 'remnants'; amount: number } | { kind: 'delay' }
+export type EncounterCost = { kind: 'money' | 'remnants' | 'clues'; amount: number } | { kind: 'delay' }
 
 export type EncounterEffect =
   | { kind: 'recover'; harm: 'damage' | 'horror'; amount: number; selfOnly?: boolean }
   | { kind: 'recover-both'; health: number; sanity: number }
   | { kind: 'focus' }
-  | { kind: 'test'; skill: Skill; onPass?: EncounterEffect[]; onFail?: EncounterEffect[]; reward?: 'remnant' | 'blessed' }
+  | { kind: 'test'; skill: Skill; modifier?: number; onPass?: EncounterEffect[]; onFail?: EncounterEffect[];
+      onThreePlus?: EncounterEffect[]; reward?: 'remnant' | 'blessed' }
   | { kind: 'trade-remnant' }
   | { kind: 'neighborhood-clue' }
   | { kind: 'gain'; resource: 'money' | 'remnants'; amount: number | 'successes' }
@@ -15,6 +16,11 @@ export type EncounterEffect =
   | { kind: 'buy'; trait: 'Common' | 'Curio'; limit?: number; halfPrice?: boolean; ifBought?: EncounterEffect[] }
   | { kind: 'acquire'; pile: 'item' | 'ally' | 'spell'; trait?: string }
   | { kind: 'harm'; damage: number; horror: number }
+  | { kind: 'test-harm'; stat: 'damage' | 'horror'; amount: number }
+  | { kind: 'split-rolled-harm' }
+  | { kind: 'doom-here'; amount: number }
+  | { kind: 'spawn-monster'; at: 'here' | 'unstable' }
+  | { kind: 'cursed' }
 
 const clue: EncounterEffect = { kind: 'neighborhood-clue' }
 const gain = (resource: 'money' | 'remnants', amount: number | 'successes'): EncounterEffect => ({ kind: 'gain', resource, amount })

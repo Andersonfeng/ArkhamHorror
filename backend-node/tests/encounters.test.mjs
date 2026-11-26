@@ -484,11 +484,64 @@ test('Gate Burst shuffles the revealed event with the discard and asks where to 
 
 test('an unresolved headline preserves its draw and queued continuation', () => {
   const game = startMythos('ReadHeadlineToken')
+  const card = putHeadlineOnTop(game, 'rogue-comet-approaches')
   choose(game, 'ResolveMythosToken')
-  assert.equal(game.pendingMythos, 'ReadHeadlineToken')
+  assert.equal(game.pendingMythos, 'headline:rogue-comet-approaches')
+  assert.equal(game.activeCard, card)
+  assert.equal(game.headlineDiscard, undefined)
   assert.equal(game.status, 'Preview complete')
   assert.deepEqual(game.drawnTokens, ['ReadHeadlineToken'])
   assert.ok(game.queue.some(command => command.tag === 'DrawMythosToken'))
+})
+
+function putHeadlineOnTop(game, code) {
+  const card = Number(Object.keys(game.cards).find(id => game.cards[id] === code))
+  assert.ok(card, code)
+  game.coreDrawPiles.headline = [card, ...game.coreDrawPiles.headline.filter(id => id !== card)]
+  return card
+}
+
+test('a headline applies its effect, waits for acknowledgement, and discards before the next draw', () => {
+  const game = startMythos('ReadHeadlineToken')
+  const card = putHeadlineOnTop(game, 'asylum-overflowing')
+  const investigator = game.investigators['agnes-baker']
+  game.board.spaces[investigator.space].doom = 2
+  choose(game, 'ResolveMythosToken')
+  assert.equal(investigator.horror, 2)
+  assert.equal(game.activeCard, card)
+  assert.equal(game.questions[1].prompt, 'Headline read')
+  choose(game, 'FinishHeadline')
+  assert.equal(game.activeCard, null)
+  assert.equal(game.activeToken, 'ReadHeadlineToken')
+  assert.deepEqual(azathothView(game).game.decks.headlineDiscard, [card])
+})
+
+test('a graded headline can resume a test and resolve the three-success branch', () => {
+  let game = startMythos('ReadHeadlineToken')
+  const card = putHeadlineOnTop(game, 'church-leaders-bless-city')
+  const monsterDeck = [...game.monsterDeck]
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.activeCard, card)
+  assert.equal(game.test.kind.tag, 'OtherTest')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ContinueEncounterTest')
+  const investigator = game.investigators['agnes-baker']
+  assert.ok(investigator.assets.some(id => game.cards[id] === 'blessed' && !game.assets[id].flipped))
+  assert.deepEqual(game.monsterDeck, monsterDeck)
+  assert.deepEqual(game.headlineDiscard, [card])
+  assert.equal(game.activeToken, 'ReadHeadlineToken')
+})
+
+test('an empty headline deck places doom on the scenario sheet', () => {
+  const game = startMythos('ReadHeadlineToken')
+  game.coreDrawPiles.headline = []
+  const before = game.sheetDoom
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.sheetDoom, before + 1)
+  assert.equal(game.headline, undefined)
 })
 
 test('scenario Reckoning places Cultist doom in an adjacent location when on a street', () => {

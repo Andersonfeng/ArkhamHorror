@@ -91,7 +91,7 @@ test('opens a third-edition table, plays through monster activations, and resume
   const directory = await mkdtemp(join(tmpdir(), 'arkham-preview-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const database = join(directory, 'accounts.sqlite')
-  let token, path, finishedVersion, beforeFinishPhase
+  let token, path, finishedVersion, beforeFinishPhase, savedMythosToken
   await serve(database, async (request, origin) => {
     const registration = await request('/api/v1/register', {
       method: 'POST',
@@ -155,7 +155,10 @@ test('opens a third-edition table, plays through monster activations, and resume
       if (table.view.game.encounter) {
         await choose('ResolveEncounter')
       }
-      assert.equal(table.view.game.status, 'Preview complete')
+      assert.equal(table.view.game.status, 'InProgress')
+      assert.equal(table.view.game.phase, 'MythosPhase')
+      savedMythosToken = table.view.game.activeToken
+      assert.ok(savedMythosToken)
       finishedVersion = table.version
     } finally {
       socket.close()
@@ -164,7 +167,8 @@ test('opens a third-edition table, plays through monster activations, and resume
   await serve(database, async request => {
     const table = await (await request(path, { token })).json()
     assert.equal(table.version, finishedVersion)
-    assert.equal(table.view.game.status, 'Preview complete')
+    assert.equal(table.view.game.status, 'InProgress')
+    assert.equal(table.view.game.activeToken, savedMythosToken)
     const undo = await request(path + '/undo', { method: 'POST', token, data: {} })
     assert.equal(undo.status, 200)
     assert.equal((await undo.json()).view.game.phase, beforeFinishPhase)

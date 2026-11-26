@@ -11,7 +11,7 @@ import { drawBottom, drawTop, shuffleIntoTopTwo } from './game-deck.ts'
 import { investigatorDefs } from './investigators.ts'
 
 export const azathothCode = 'approach-of-azathoth'
-export const azathothPreview = 'TypeScript preview · Solo Standard with selected encounters'
+export const azathothPreview = 'TypeScript preview · Solo Standard with partial Mythos resolution'
 
 const starting = {
   'agnes-baker': ['heirloom-of-hyperborea', 'storm-of-spirits', 'flesh-ward'],
@@ -49,6 +49,10 @@ interface MoveState {
 }
 type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' }
 type HarmStat = 'damage' | 'horror'
+const mythosLabels: Record<string, string> = {
+  SpreadDoomToken: 'Spread doom', SpawnMonsterToken: 'Spawn monster', ReadHeadlineToken: 'Read headline',
+  SpawnClueToken: 'Spawn clue', GateBurstToken: 'Gate burst', ReckoningToken: 'Reckoning', BlankToken: 'Blank',
+}
 interface HarmPlan {
   source: string
   damage: number
@@ -84,6 +88,9 @@ type Command =
   | { tag: 'RecoverEncounterTarget'; contents: number | null }
   | { tag: 'AssignHarm'; contents: { plan: HarmPlan; stat: HarmStat; card: number; most: number } }
   | { tag: 'ContinueHarm'; contents: { plan: HarmPlan; stat: HarmStat } }
+  | { tag: 'BeginMythosPhase' | 'DrawMythosToken' | 'EndRound' | 'StandUp' }
+  | { tag: 'ResolveMythosToken'; contents: string }
+  | { tag: 'PlaceDoomInOrder'; contents: string[] }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -134,6 +141,9 @@ export interface AzathothGame {
   nextCardId: number
   cup: string[]
   drawnTokens: string[]
+  activeToken?: string | null
+  mythosStarted?: boolean
+  pendingMythos?: string
   log: string[]
   sheetClues: number
   sheetDoom: number
@@ -288,10 +298,11 @@ function unstableSpace(game: AzathothGame) {
   return event === undefined ? 'train-station' : eventDefinition(game, event).doomSpace
 }
 
-function spawnInitialClue(game: AzathothGame) {
-  const events = game.scenarioEvents!
+function spawnClue(game: AzathothGame) {
+  const events = eventDeckForDraw(game)
+  if (!events) return
   const draw = drawTop(events.deck)
-  if (!draw) throw new Error('The event deck is empty during setup')
+  if (!draw) return
   const { card, rest } = draw
   const { neighborhood } = eventDefinition(game, card)
   const location = game.board.neighborhoods[neighborhood]
@@ -307,14 +318,37 @@ function spawnInitialClue(game: AzathothGame) {
   ask(game, message, [choice('DoneLabel', 'Continue', { tag: 'ClearActiveCard', contents: card })])
 }
 
-function spreadInitialDoom(game: AzathothGame) {
-  const events = game.scenarioEvents!
+function spreadDoom(game: AzathothGame) {
+  const events = eventDeckForDraw(game)
+  if (!events) return
   const draw = drawBottom(events.deck)
-  if (!draw) throw new Error('The event deck is empty during setup')
+  if (!draw) return
   events.deck = draw.rest
   events.discard.unshift(draw.card)
   game.revealedEvent = draw.card
-  game.board.spaces[eventDefinition(game, draw.card).doomSpace].doom++
+  game.activeCard = draw.card
+  game.queue = [
+    { tag: 'PlaceInitialDoom', contents: eventDefinition(game, draw.card).doomSpace },
+    { tag: 'ClearActiveCard', contents: draw.card },
+    ...(game.queue ?? []),
+  ]
+}
+
+function eventDeckForDraw(game: AzathothGame) {
+  const events = game.scenarioEvents
+  if (!events) {
+    pauseMythos(game, 'Event deck setup is unavailable in this older save.')
+    return null
+  }
+  if (!events.deck.length) {
+    const shuffled = shuffleCards(game.seed!, events.discard)
+    game.seed = shuffled.seed
+    events.deck = shuffled.cards
+    events.discard = []
+    placeSheetDoom(game)
+    return null
+  }
+  return events
 }
 
 export function resumeActionPreview(game: AzathothGame) {
@@ -323,6 +357,11 @@ export function resumeActionPreview(game: AzathothGame) {
     const id = game.players[0].investigator
     const investigator = id && game.investigators[id]
     if (investigator && investigator.status === 'Playing') beginEncounter(game, investigator)
+    return
+  }
+  if (game.phase === 'MythosPhase' && !game.mythosStarted && !game.pendingMythos) {
+    game.status = 'InProgress'
+    ask(game, 'Continue to Mythos', [choice('DoneLabel', 'Continue', { tag: 'BeginMythosPhase' })])
     return
   }
   if (game.phase !== 'ActionPhase') return
@@ -514,6 +553,12 @@ function beginEncounter(game: AzathothGame, investigator: Investigator) {
   const type = space?.kind.contents
   const decks = prepareEncounterDecks(game)
   const neighborhood = space?.neighborhood
+  if (neighborhood && game.board.neighborhoods[neighborhood].anomaly) {
+    game.status = 'Preview complete'
+    const message = 'Anomaly encounters are pending migration.'
+    if (game.log.at(-1) !== message) game.log.push(message)
+    return
+  }
   const neighborhoodDeck = neighborhood
     ? game.scenarioEvents?.neighborhoods[neighborhood] ?? (neighborhood === 'northside' ? decks.northside : [])
     : []
@@ -560,10 +605,126 @@ function beginEncounter(game: AzathothGame, investigator: Investigator) {
 function finishEncounter(game: AzathothGame) {
   game.turn = null
   clearEncounter(game)
+  beginMythos(game)
+}
+
+function beginMythos(game: AzathothGame) {
   game.phase = 'MythosPhase'
   game.phasesEntered.push('MythosPhase')
+  game.mythosStarted = true
+  game.queue = [{ tag: 'DrawMythosToken' }, { tag: 'DrawMythosToken' }, { tag: 'EndRound' }, ...(game.queue ?? [])]
+}
+
+function drawMythosToken(game: AzathothGame) {
+  if (game.cup.length === 0) {
+    game.cup = game.drawnTokens
+    game.drawnTokens = []
+  }
+  if (!game.cup.length) return
+  const draw = drawInt(game.seed ?? String(randomInt(0, 2 ** 30 + 1)), 0, game.cup.length - 1)
+  game.seed = draw.seed
+  const [token] = game.cup.splice(draw.value, 1)
+  game.drawnTokens.push(token)
+  game.activeToken = token
+  game.log.push('Mythos: ' + token)
+  ask(game, 'Mythos: ' + (mythosLabels[token] ?? token), [
+    choice('DoneLabel', 'Continue', { tag: 'ResolveMythosToken', contents: token }),
+  ])
+}
+
+function pauseMythos(game: AzathothGame, message: string, token?: string) {
+  game.pendingMythos = token ?? message
   game.status = 'Preview complete'
-  game.log.push('Encounter phase complete. Mythos is pending migration.')
+  game.log.push(message)
+}
+
+function resolveMythosToken(game: AzathothGame, token: string) {
+  game.activeToken = null
+  switch (token) {
+    case 'BlankToken':
+      return
+    case 'SpawnClueToken':
+      spawnClue(game)
+      return
+    case 'SpreadDoomToken':
+      spreadDoom(game)
+      return
+    case 'GateBurstToken': {
+      const events = eventDeckForDraw(game)
+      if (!events) return
+      const draw = drawTop(events.deck)!
+      const { neighborhood } = eventDefinition(game, draw.card)
+      const shuffled = shuffleCards(game.seed!, [draw.card, ...events.discard])
+      game.seed = shuffled.seed
+      events.deck = [...draw.rest, ...shuffled.cards]
+      events.discard = []
+      game.activeCard = draw.card
+      game.revealedEvent = draw.card
+      const location = game.board.neighborhoods[neighborhood]
+      game.log.push('Gate burst in ' + location.name)
+      game.queue = [
+        { tag: 'PlaceDoomInOrder', contents: [...location.spaces] },
+        { tag: 'ClearActiveCard', contents: draw.card },
+        ...(game.queue ?? []),
+      ]
+      return
+    }
+    case 'ReckoningToken': {
+      // The preview currently places only Robed Figures, all with the Cultist trait.
+      const spaces = Object.values(game.monsters).filter(enemy => game.cards[enemy.card] === 'robed-figure')
+        .map(enemy => enemy.space)
+      placeDoomInOrder(game, spaces)
+      return
+    }
+    default:
+      pauseMythos(game, (mythosLabels[token] ?? token) + ' is pending migration.', token)
+  }
+}
+
+function placeDoomInOrder(game: AzathothGame, spaces: string[]) {
+  const distinct = [...new Set(spaces)]
+  if (distinct.length < 2) {
+    game.queue = [...spaces.map(contents => ({ tag: 'PlaceInitialDoom', contents }) as const), ...(game.queue ?? [])]
+    return
+  }
+  ask(game, 'Choose where to place the next doom', distinct.map(space => {
+    const remaining = [...spaces]
+    remaining.splice(remaining.indexOf(space), 1)
+    return choice('SpaceLabel', space, { tag: 'PlaceInitialDoom', contents: space }, { tag: 'PlaceDoomInOrder', contents: remaining })
+  }))
+}
+
+function placeSheetDoom(game: AzathothGame) {
+  game.sheetDoom++
+  if (game.sheetDoom >= 3 && game.codex.some(card => card.number === 3 && !card.flipped)) {
+    pauseMythos(game, 'The Déjà Vu codex threshold has been reached. Its resolution is pending migration.')
+  }
+}
+
+function placeDoom(game: AzathothGame, id: string) {
+  const space = game.board.spaces[id]
+  if (!space) return
+  if (space.kind.tag === 'StreetSpace') {
+    const adjacent = Object.keys(game.board.borders[id] ?? {}).filter(key => game.board.spaces[key].neighborhood)
+    if (adjacent.length === 1) placeDoom(game, adjacent[0])
+    else if (adjacent.length > 1) {
+      ask(game, 'Choose the neighborhood space for the doom', adjacent.map(contents =>
+        choice('SpaceLabel', contents, { tag: 'PlaceInitialDoom', contents }),
+      ))
+    }
+    return
+  }
+  const location = space.neighborhood ? game.board.neighborhoods[space.neighborhood] : undefined
+  if (location?.anomaly) {
+    placeSheetDoom(game)
+    return
+  }
+  space.doom++
+  if (location && game.codex.some(card => card.number === 2) &&
+      (space.doom >= 3 || location.spaces.reduce((total, key) => total + game.board.spaces[key].doom, 0) >= 5)) {
+    location.anomaly = true
+    game.log.push('An anomaly opens in ' + location.name)
+  }
 }
 
 function clearEncounter(game: AzathothGame) {
@@ -933,12 +1094,21 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
     beginMonsterPhase(game, investigator)
     return
   }
+  const endTurn = choice('DoneLabel', 'End turn', { tag: 'EndTurn' })
+  if (investigator.delayed) {
+    ask(game, 'You are delayed', [choice('TextLabel', 'Stand up (skips this action)', { tag: 'StandUp' }), endTurn])
+    return
+  }
+  if (Object.values(game.monsters).some(enemy => enemy.state.tag === 'Engaged' && enemy.state.contents.includes(investigator.id))) {
+    ask(game, 'You are engaged. Attack and evade are pending migration.', [endTurn])
+    return
+  }
   const actions: Action[] = ['GatherResources', 'Focus', 'Move']
   ask(game, 'Choose an action', [
     ...actions.filter(action => !investigator.performed.includes(action)).map(action =>
       choice('ActionLabel', action + 'Action', { tag: action }),
     ),
-    choice('DoneLabel', 'End turn', { tag: 'EndTurn' }),
+    endTurn,
   ])
 }
 
@@ -1007,16 +1177,16 @@ function dispatch(game: AzathothGame, command: Command) {
       ]
       break
     case 'SpawnInitialClue':
-      spawnInitialClue(game)
+      spawnClue(game)
       break
     case 'ClearActiveCard':
       if (game.activeCard === command.contents) game.activeCard = null
       break
     case 'PlaceInitialDoom':
-      game.board.spaces[command.contents].doom++
+      placeDoom(game, command.contents)
       break
     case 'SpreadInitialDoom':
-      spreadInitialDoom(game)
+      spreadDoom(game)
       break
     case 'AddInitialCodex':
       for (const [number, code] of [[2, 'archive-2'], [3, 'archive-3']] as const) {
@@ -1036,11 +1206,36 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     case 'BeginActionPhase':
       investigator.active = true
+      investigator.performed = []
+      investigator.actionsTaken = 0
+      game.activatedMonsters = []
+      game.attackedMonsters = []
       game.turn = investigator.id
       game.phase = 'ActionPhase'
-      game.phasesEntered = ['ActionPhase']
-      game.round = 1
-      game.log.push('Round 1')
+      game.phasesEntered.push('ActionPhase')
+      game.round++
+      game.log.push('Round ' + game.round)
+      actionTurn(game, investigator)
+      break
+    case 'BeginMythosPhase':
+      beginMythos(game)
+      break
+    case 'DrawMythosToken':
+      drawMythosToken(game)
+      break
+    case 'ResolveMythosToken':
+      resolveMythosToken(game, command.contents)
+      break
+    case 'PlaceDoomInOrder':
+      placeDoomInOrder(game, command.contents)
+      break
+    case 'EndRound':
+      game.queue = [{ tag: 'BeginActionPhase' }, ...(game.queue ?? [])]
+      break
+    case 'StandUp':
+      investigator.delayed = false
+      investigator.actionsTaken++
+      game.log.push(investigatorDefs[investigator.id].name + ' stands up')
       actionTurn(game, investigator)
       break
     case 'GatherResources':

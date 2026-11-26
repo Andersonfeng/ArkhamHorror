@@ -401,3 +401,106 @@ test('investigator defeat clears assets and engagement and adds doom without dec
   assert.equal(game.encounter, null)
   assert.equal(game.status, 'Preview complete')
 })
+
+function startMythos(token) {
+  const game = encounterAt('northside--merchant-district')
+  game.cup = [token]
+  choose(game, 'ResolveEncounter')
+  assert.equal(game.phase, 'MythosPhase')
+  assert.equal(game.activeToken, token)
+  return game
+}
+
+test('two acknowledged blank draws return the empty cup’s tokens and start a new round', () => {
+  let game = startMythos('BlankToken')
+  const investigator = game.investigators['agnes-baker']
+  investigator.delayed = true
+  investigator.performed = ['GatherResources']
+  investigator.actionsTaken = 2
+  assert.deepEqual(game.drawnTokens, ['BlankToken'])
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.activeToken, 'BlankToken')
+  assert.deepEqual(game.drawnTokens, ['BlankToken'])
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.phase, 'ActionPhase')
+  assert.equal(game.round, 2)
+  assert.equal(game.activeToken, null)
+  assert.equal(game.investigators['agnes-baker'].actionsTaken, 0)
+  assert.deepEqual(game.investigators['agnes-baker'].performed, [])
+  choose(game, 'StandUp')
+  assert.equal(game.investigators['agnes-baker'].delayed, false)
+  assert.equal(game.investigators['agnes-baker'].actionsTaken, 1)
+})
+
+test('Spawn Clue finishes the event acknowledgement before drawing the next token', () => {
+  const game = startMythos('SpawnClueToken')
+  const nextCard = game.scenarioEvents.deck[0]
+  const neighborhood = azathothEvents[game.cards[nextCard]].neighborhood
+  const before = game.board.neighborhoods[neighborhood].clues
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.activeToken, null)
+  assert.equal(game.activeCard, nextCard)
+  assert.equal(game.board.neighborhoods[neighborhood].clues, before + 1)
+  assert.ok(game.scenarioEvents.neighborhoods[neighborhood].slice(0, 3).includes(nextCard))
+  choose(game, 'ClearActiveCard')
+  assert.equal(game.activeCard, null)
+  assert.equal(game.activeToken, 'SpawnClueToken')
+})
+
+test('Spread Doom draws from the bottom and preserves the second draw at a codex threshold', () => {
+  const game = startMythos('SpreadDoomToken')
+  const card = game.scenarioEvents.deck.at(-1)
+  const { doomSpace, neighborhood } = azathothEvents[game.cards[card]]
+  game.board.neighborhoods[neighborhood].anomaly = true
+  game.sheetDoom = 2
+  const before = game.board.spaces[doomSpace].doom
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.scenarioEvents.discard[0], card)
+  assert.equal(game.board.spaces[doomSpace].doom, before)
+  assert.equal(game.sheetDoom, 3)
+  assert.match(game.pendingMythos, /Déjà Vu/)
+  assert.equal(game.status, 'Preview complete')
+  assert.ok(game.queue.some(command => command.tag === 'DrawMythosToken'))
+})
+
+test('Gate Burst shuffles the revealed event with the discard and asks where to place doom', () => {
+  const game = startMythos('GateBurstToken')
+  const [card, ...rest] = game.scenarioEvents.deck
+  const discard = [...game.scenarioEvents.discard]
+  const { neighborhood } = azathothEvents[game.cards[card]]
+  const location = game.board.neighborhoods[neighborhood]
+  for (const space of location.spaces) game.board.spaces[space].doom = 0
+  choose(game, 'ResolveMythosToken')
+  assert.deepEqual(game.scenarioEvents.deck.slice(0, rest.length), rest)
+  assert.deepEqual(new Set(game.scenarioEvents.deck.slice(rest.length)), new Set([card, ...discard]))
+  assert.deepEqual(game.scenarioEvents.discard, [])
+  assert.equal(game.activeCard, card)
+  choose(game, 'PlaceInitialDoom', location.spaces[1])
+  choose(game, 'PlaceInitialDoom', location.spaces[0])
+  assert.ok(location.spaces.every(space => game.board.spaces[space].doom === 1))
+  assert.equal(game.activeToken, 'GateBurstToken')
+})
+
+test('an unresolved headline preserves its draw and queued continuation', () => {
+  const game = startMythos('ReadHeadlineToken')
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.pendingMythos, 'ReadHeadlineToken')
+  assert.equal(game.status, 'Preview complete')
+  assert.deepEqual(game.drawnTokens, ['ReadHeadlineToken'])
+  assert.ok(game.queue.some(command => command.tag === 'DrawMythosToken'))
+})
+
+test('scenario Reckoning places Cultist doom in an adjacent location when on a street', () => {
+  const game = startMythos('ReckoningToken')
+  const cultist = Number(Object.keys(game.cards).find(id => game.cards[id] === 'robed-figure'))
+  game.monsters[cultist] = { card: cultist, space: 'northside--downtown', state: { tag: 'Ready' }, damage: 0 }
+  const destination = 'train-station'
+  const before = game.board.spaces[destination].doom
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.questions[1].prompt, 'Choose the neighborhood space for the doom')
+  choose(game, 'PlaceInitialDoom', destination)
+  assert.equal(game.board.spaces[destination].doom, before + 1)
+  assert.equal(game.board.spaces['northside--downtown'].doom, 0)
+  assert.equal(game.activeToken, 'ReckoningToken')
+})

@@ -2,6 +2,7 @@ import { randomInt } from 'node:crypto'
 import { azathothBoard, printedDoomSpaces } from './azathoth-board.ts'
 import { azathothEvents, type EventCode } from './azathoth-events.ts'
 import { azathothMonsters, type AzathothMonsterCode } from './azathoth-monsters.ts'
+import { coreDrawCards, type CoreDrawCode } from './core-draw-cards.ts'
 import { shortestSteps } from './board-path.ts'
 import { encounterRules, eventEncounterRules, type EncounterCost, type EncounterEffect, type Skill } from './encounters.ts'
 import { drawInt, shuffleCards } from './game-random.ts'
@@ -30,7 +31,11 @@ const cards = {
   'northside-05': ['Northside 5/8', null],
   blessed: ['Blessed / Cursed', 'conditions/blessed'],
 } as const
-type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode
+type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode | CoreDrawCode
+type AnomalyCode = `temporal-fissure-${string}`
+const anomalyCodes = Array.from({ length: 12 }, (_, index): AnomalyCode =>
+  `temporal-fissure-${String(index + 1).padStart(2, '0')}`,
+)
 type InvestigatorId = keyof typeof starting
 const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
 type Action = 'GatherResources' | 'Focus' | 'Move'
@@ -55,7 +60,7 @@ type Command =
   | { tag: 'ResolveEncounter' | 'RollEncounterTest' | 'FinishEncounter' | 'TradeRemnant' }
   | { tag: 'DropFocus'; contents: [Skill, Skill] }
   | { tag: 'PlaceAtStartingSpace' | 'BeginActionPhase' }
-  | { tag: 'SpawnInitialClue' | 'SpreadInitialDoom' | 'AddInitialCodex' }
+  | { tag: 'SpawnInitialClue' | 'SpreadInitialDoom' | 'AddInitialCodex' | 'SetupEncounterDecks' }
   | { tag: 'ClearActiveCard'; contents: number }
   | { tag: 'PlaceInitialDoom'; contents: string }
   | { tag: 'SkipEncounterEffect' | 'FinishEncounterTest' | 'ContinueEncounterTest' }
@@ -101,7 +106,7 @@ export interface AzathothGame {
   queue?: Command[]
   board: ReturnType<typeof azathothBoard>
   investigators: Partial<Record<InvestigatorId, Investigator>>
-  cards: Record<string, CardCode>
+  cards: Record<string, CardCode | AnomalyCode>
   assets: Record<string, { card: number; owner: InvestigatorId; damage: number; horror: number; flipped: boolean }>
   monsters: Record<string, {
     card: number; space: string; damage: number
@@ -131,6 +136,8 @@ export interface AzathothGame {
   encounterDecks?: { street: number[]; northside: number[] }
   scenarioEvents?: { deck: number[]; discard: number[]; neighborhoods: Record<string, number[]> }
   monsterDeck?: number[]
+  coreDrawPiles?: { headline: number[]; item: number[]; ally: number[]; spell: number[]; display: number[] }
+  scenarioAnomalies?: { deck: number[]; setAside: number[] }
   activeCard?: number | null
   revealedEvent?: number | null
   test?: {
@@ -146,6 +153,8 @@ export const azathothCardArt = Object.fromEntries(
   [
     ...Object.entries(cards).flatMap(([code, [, art]]) => art ? [[code, art]] : []),
     ...Object.keys(azathothMonsters).map(code => [code, 'monsters/' + code]),
+    ...Object.entries(coreDrawCards).map(([code, def]) => [code, def.art]),
+    ...anomalyCodes.map(code => [code, 'anomalies/' + code]),
   ],
 )
 
@@ -157,7 +166,7 @@ function ask(game: AzathothGame, prompt: string, choices: Choice[]) {
   game.questions = { [game.leader]: { prompt, choices } }
 }
 
-function addCard(game: AzathothGame, code: CardCode) {
+function addCard(game: AzathothGame, code: CardCode | AnomalyCode) {
   const id = game.nextCardId++
   game.cards[id] = code
   return id
@@ -182,15 +191,32 @@ export function newAzathothGame(player: number, seed = String(randomInt(0, 2 ** 
     ],
     sheetClues: 0, sheetDoom: 0, sheetMarkers: 0, moving: 0, bonusFocus: false,
   }
+  const drawPiles: NonNullable<AzathothGame['coreDrawPiles']> = { headline: [], item: [], ally: [], spell: [], display: [] }
+  for (const code of Object.keys(coreDrawCards).sort() as CoreDrawCode[]) {
+    drawPiles[coreDrawCards[code].deck].push(addCard(game, code))
+  }
+  game.scenarioAnomalies = { deck: [], setAside: anomalyCodes.map(code => addCard(game, code)) }
   prepareEncounterDecks(game)
   const events = shuffleCards(game.seed!, (Object.keys(azathothEvents) as EventCode[]).map(code => addCard(game, code)))
   game.seed = events.seed
   game.scenarioEvents = { deck: events.cards, discard: [], neighborhoods: { northside: game.encounterDecks!.northside } }
   prepareMonsterDeck(game)
+  prepareCoreDrawPiles(game, drawPiles)
   ask(game, 'Choose your investigator', (Object.keys(starting) as InvestigatorId[]).map(id =>
     choice('InvestigatorLabel', id, { tag: 'SelectInvestigator', contents: id }),
   ))
   return game
+}
+
+function prepareCoreDrawPiles(game: AzathothGame, piles: NonNullable<AzathothGame['coreDrawPiles']>) {
+  for (const pile of ['headline', 'item', 'ally', 'spell'] as const) {
+    const shuffled = shuffleCards(game.seed!, piles[pile])
+    game.seed = shuffled.seed
+    piles[pile] = shuffled.cards
+  }
+  piles.headline = piles.headline.slice(0, 13)
+  piles.display = piles.item.splice(0, 5)
+  game.coreDrawPiles = piles
 }
 
 function prepareMonsterDeck(game: AzathothGame) {
@@ -224,9 +250,11 @@ function eventDefinition(game: AzathothGame, card: number) {
   return azathothEvents[code as EventCode]
 }
 
-function cardName(code: CardCode) {
+function cardName(code: CardCode | AnomalyCode) {
   if (Object.hasOwn(azathothEvents, code)) return 'Event ' + Number(code.slice(-2)) + '/24'
   if (Object.hasOwn(azathothMonsters, code)) return azathothMonsters[code as AzathothMonsterCode].name
+  if (Object.hasOwn(coreDrawCards, code)) return coreDrawCards[code as CoreDrawCode].name
+  if (anomalyCodes.includes(code as AnomalyCode)) return 'Temporal Fissure'
   return cards[code as keyof typeof cards][0]
 }
 
@@ -677,7 +705,7 @@ function dispatch(game: AzathothGame, command: Command) {
         ...(game.scenarioEvents ? [
           { tag: 'SpawnInitialClue' }, { tag: 'SpawnInitialClue' }, { tag: 'SpawnInitialClue' },
           ...printedDoomSpaces.map(contents => ({ tag: 'PlaceInitialDoom', contents }) as const),
-          { tag: 'SpreadInitialDoom' }, { tag: 'AddInitialCodex' },
+          { tag: 'SpreadInitialDoom' }, { tag: 'AddInitialCodex' }, { tag: 'SetupEncounterDecks' },
         ] as const : []),
         { tag: 'BeginActionPhase' }, ...game.queue ?? [],
       ]
@@ -699,6 +727,13 @@ function dispatch(game: AzathothGame, command: Command) {
         game.codex.push({ number, card: addCard(game, code), flipped: false, tokens: {} })
       }
       break
+    case 'SetupEncounterDecks': {
+      if (!game.scenarioAnomalies) break
+      const shuffled = shuffleCards(game.seed!, game.scenarioAnomalies.setAside)
+      game.seed = shuffled.seed
+      game.scenarioAnomalies = { deck: shuffled.cards, setAside: [] }
+      break
+    }
     case 'PlaceAtStartingSpace':
       investigator.space = 'train-station'
       investigator.status = 'Playing'
@@ -853,8 +888,11 @@ export function azathothView(state: AzathothGame) {
     neighborhoods: state.scenarioEvents?.neighborhoods ?? (state.encounterDecks ? { northside: state.encounterDecks.northside } : {}),
     street: state.encounterDecks?.street ?? [], travelRoute: [], threshold: [], mysteries: {},
     event: state.scenarioEvents?.deck ?? [], eventDiscard: state.scenarioEvents?.discard ?? [],
-    monster: state.monsterDeck ?? [], headline: [], headlineDiscard: [], item: [], ally: [], spell: [], display: [], anomaly: [],
-    terror: [], special: [], starting: [], conditions: [], archive: [], investigation: [], setAside: [], removed: [],
+    monster: state.monsterDeck ?? [], headline: state.coreDrawPiles?.headline ?? [], headlineDiscard: [],
+    item: state.coreDrawPiles?.item ?? [], ally: state.coreDrawPiles?.ally ?? [], spell: state.coreDrawPiles?.spell ?? [],
+    display: state.coreDrawPiles?.display ?? [], anomaly: state.scenarioAnomalies?.deck ?? [],
+    terror: [], special: [], starting: [], conditions: [], archive: [], investigation: [],
+    setAside: state.scenarioAnomalies?.setAside ?? [], removed: [],
   }
   return {
     game: { ...state, decks },

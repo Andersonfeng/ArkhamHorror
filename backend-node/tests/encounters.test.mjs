@@ -164,6 +164,44 @@ test('mounts two distinct Robed Figures and builds the seeded Core Set monster d
   })
 })
 
+test('creates the Core Set draw piles and the five-card item display before investigators are picked', () => {
+  const game = newAzathothGame(1, '29')
+  const view = azathothView(game)
+  const { headline, item, display, ally, spell } = view.game.decks
+  assert.equal(headline.length, 13)
+  assert.equal(item.length, 23)
+  assert.equal(display.length, 5)
+  assert.equal(ally.length, 12)
+  assert.equal(spell.length, 10)
+  const ids = [...headline, ...item, ...display, ...ally, ...spell]
+  assert.equal(new Set(ids).size, ids.length)
+  assert.ok([...item, ...display].some(id => view.cardCodes[id] === 'shotgun'))
+  assert.ok(ally.some(id => view.cardCodes[id] === 'sachiko-higa'))
+  assert.ok(spell.some(id => view.cardCodes[id] === 'flesh-ward'))
+  assert.deepEqual(azathothView(newAzathothGame(1, '29')).game.decks, view.game.decks)
+  assert.deepEqual(azathothView(JSON.parse(JSON.stringify(game))).game.decks, view.game.decks)
+})
+
+test('moves the twelve set-aside Temporal Fissure cards to a shuffled deck after the codex', () => {
+  let game = newAzathothGame(1, '29')
+  const setAside = azathothView(game).game.decks.setAside
+  assert.equal(setAside.length, 12)
+  assert.deepEqual(azathothView(game).game.decks.anomaly, [])
+  choose(game, 'SelectInvestigator', 'agnes-baker')
+  choose(game, 'GainStartingPossession')
+  for (let index = 0; index < 2; index++) choose(game, 'ClearActiveCard')
+  assert.deepEqual(azathothView(game).game.decks.setAside, setAside)
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ClearActiveCard')
+  const { anomaly, setAside: remaining } = azathothView(game).game.decks
+  assert.equal(game.phase, 'ActionPhase')
+  assert.deepEqual(game.codex.map(entry => entry.number), [2, 3])
+  assert.deepEqual(remaining, [])
+  assert.deepEqual(new Set(anomaly), new Set(setAside))
+  assert.notDeepEqual(anomaly, setAside)
+  assert.ok(anomaly.every(id => game.cards[id].startsWith('temporal-fissure-')))
+})
+
 test('event 7 continues to its test after declining the paid recovery', () => {
   const game = eventEncounter('aoa-event-07', 'hibbs-roadhouse')
   const investigator = game.investigators['agnes-baker']

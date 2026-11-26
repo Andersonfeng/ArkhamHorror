@@ -23,6 +23,7 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 6. Ported the neighborhood-clue and optional remnant trade encounter branches on events 9, 10, 14 and 17. If the investigator gains a neighborhood clue, the event goes to the public event discard and updates the unstable space. Otherwise it is shuffled into the top two again. Other branches of those cards remain pending.
 7. Added serializable encounter choices and costs, test branch continuations, focus and clue rerolls, and the Ace of Swords reaction. The TypeScript tests cover compound resolution and serialization during a reroll.
 8. Built the Core Set monster deck from the scenario's printed counts. Setup uses the game seed to choose two distinct Robed Figures from the pool, puts them in their printed locations, and shuffles the remaining nine cards. Monster draw and spawn rules remain pending. The TypeScript integration test confirms that the deck and its on-board cards use distinct IDs and that the fixed-seed setup is repeatable.
+9. Allocated Core Set item, ally, spell and headline cards in ascending card-code order within the migrated registry. Setup shuffles their piles in the original relative order, keeps thirteen headlines and deals five items into the display. The scenario also allocates twelve Temporal Fissure cards and shuffles them from set-aside into the anomaly deck after the codex is installed. Deck membership, deterministic ordering and save round-trips are tested. Acquisition and card effects remain separate migration work.
 
 ## Next dependency chain
 

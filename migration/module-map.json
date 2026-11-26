@@ -82,6 +82,34 @@
     "tests": "passing",
     "remaining": ["Complete monster registry and rules", "Spawn and behavior for the remaining monster deck", "Other scenarios and expansions"]
   },
+  "backend/ah3e/library/AH3e/Content/Items.hs": {
+    "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Acquisition, item effects and expansion data"]
+  },
+  "backend/ah3e/library/AH3e/Content/Allies.hs": {
+    "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Acquisition, ally effects and expansion data"]
+  },
+  "backend/ah3e/library/AH3e/Content/Spells.hs": {
+    "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Acquisition, casting, spell effects and expansion data"]
+  },
+  "backend/ah3e/library/AH3e/Content/Headlines.hs": {
+    "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Headline and rumor resolution, expansion data"]
+  },
   "backend/ah3e/library/AH3e/Engine/Test.hs": {
     "ts": ["backend-node/src/azathoth.ts", "backend-node/src/encounters.ts"],
     "status": "partial",

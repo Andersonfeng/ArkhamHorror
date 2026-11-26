@@ -13,7 +13,7 @@ export type EncounterEffect =
   | { kind: 'blessed' }
   | { kind: 'may-pay'; cost: EncounterCost; then: EncounterEffect[] }
   | { kind: 'choose'; options: { label: string; cost?: EncounterCost; effects: EncounterEffect[] }[] }
-  | { kind: 'buy'; trait: 'Common' | 'Curio'; limit?: number; halfPrice?: boolean; ifBought?: EncounterEffect[] }
+  | { kind: 'buy'; trait: 'Common' | 'Curio'; limit?: number; halfPrice?: boolean; ifBought?: EncounterEffect[]; rumorChecked?: boolean }
   | { kind: 'acquire'; pile: 'item' | 'ally' | 'spell'; trait?: string }
   | { kind: 'harm'; damage: number; horror: number }
   | { kind: 'test-harm'; stat: 'damage' | 'horror'; amount: number }
@@ -23,6 +23,8 @@ export type EncounterEffect =
   | { kind: 'cursed' }
   | { kind: 'discard-or-harm'; assetType: 'item' | 'spell'; card?: number; damage: number; horror: number }
   | { kind: 'move-to-unstable' | 'wild-animal' }
+  | { kind: 'rumor-discard-offer'; comet?: boolean }
+  | { kind: 'ignore-rumor' }
 
 const clue: EncounterEffect = { kind: 'neighborhood-clue' }
 const gain = (resource: 'money' | 'remnants', amount: number | 'successes'): EncounterEffect => ({ kind: 'gain', resource, amount })

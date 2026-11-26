@@ -108,7 +108,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Four Core Set rumors and two Dark Pact headlines", "Shared trigger parity and expansion headlines"]
+    "remaining": ["Two Core Set Dark Pact headlines", "Shared trigger parity and expansion headlines"]
   },
   "backend/ah3e/library/AH3e/Engine/Test.hs": {
     "ts": ["backend-node/src/azathoth.ts", "backend-node/src/encounters.ts"],

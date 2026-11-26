@@ -27,6 +27,11 @@ const graded = (
 
 export function headlineEffects(code: string, facts: HeadlineFacts): EncounterEffect[] | undefined {
   switch (code) {
+    case 'astronomers-chuffed-as-stars-align':
+    case 'full-moon-linked-to-aberrant-behavior':
+    case 'rogue-comet-approaches':
+    case 'truckers-strike-leads-to-shortages':
+      return []
     case 'asylum-overflowing': return [harm(0, facts.doom)]
     case 'banned-books-bandied-about':
       return Array.from({ length: facts.clues }, (): EncounterEffect => ({
@@ -70,6 +75,18 @@ export function headlineEffects(code: string, facts: HeadlineFacts): EncounterEf
     case 'unscheduled-parade-shuts-down-main-st': return [harm(0, facts.neighborhoodMonsters)]
     case 'why-even-go-on-anymore': return [{ kind: 'split-rolled-harm' }]
     case 'wild-animal-attacks-spike': return [{ kind: 'wild-animal' }]
+    default: return undefined
+  }
+}
+
+export function rumorReckoning(code: string): EncounterEffect[] | undefined {
+  switch (code) {
+    case 'astronomers-chuffed-as-stars-align':
+      return [{ kind: 'test', skill: 'Will', onFail: [doom(1)] }, { kind: 'rumor-discard-offer' }]
+    case 'full-moon-linked-to-aberrant-behavior':
+      return [{ kind: 'test', skill: 'Will', onFail: [harm(0, 2)] }, { kind: 'rumor-discard-offer' }]
+    case 'rogue-comet-approaches':
+      return [{ kind: 'rumor-discard-offer', comet: true }]
     default: return undefined
   }
 }

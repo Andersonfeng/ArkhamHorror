@@ -9,7 +9,7 @@ import { drawInt, shuffleCards } from './game-random.ts'
 import { submitChoice } from './game-queue.ts'
 import { drawBottom, drawTop, shuffleIntoTopTwo } from './game-deck.ts'
 import { investigatorDefs } from './investigators.ts'
-import { headlineEffects } from './headlines.ts'
+import { headlineEffects, rumorReckoning } from './headlines.ts'
 
 export const azathothCode = 'approach-of-azathoth'
 export const azathothPreview = 'TypeScript preview · Solo Standard with partial Mythos resolution'
@@ -50,6 +50,7 @@ interface MoveState {
 }
 type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' }
 type HarmStat = 'damage' | 'horror'
+type ReckoningSource = { tag: 'SourceScenario' } | { tag: 'SourceHeadline'; contents: number }
 const mythosLabels: Record<string, string> = {
   SpreadDoomToken: 'Spread doom', SpawnMonsterToken: 'Spawn monster', ReadHeadlineToken: 'Read headline',
   SpawnClueToken: 'Spawn clue', GateBurstToken: 'Gate burst', ReckoningToken: 'Reckoning', BlankToken: 'Blank',
@@ -96,6 +97,9 @@ type Command =
   | { tag: 'PlaceMonster'; contents: [number, string] }
   | { tag: 'ContinueMonsterActivation' }
   | { tag: 'FinishHeadline' | 'ResumeRevealedHeadline' | 'AdvanceCardEffect' }
+  | { tag: 'ChooseReckoning'; contents: ReckoningSource[] }
+  | { tag: 'ResolveReckoning'; contents: ReckoningSource }
+  | { tag: 'DiscardRumor' | 'PayToDiscardRumor' | 'KeepRumor' }
   | { tag: 'ResolveHeadlineSplit'; contents: [number, number] }
   | { tag: 'DiscardHeadlineAsset' | 'ChooseWildAnimal'; contents: number }
   | { tag: 'ChooseHeadlineDiscard' }
@@ -152,8 +156,10 @@ export interface AzathothGame {
   activeToken?: string | null
   mythosStarted?: boolean
   pendingMythos?: string
-  headline?: { card: number; asked: boolean }
+  headline?: { card: number; asked: boolean; reckoning?: boolean }
   headlineDiscard?: number[]
+  rumor?: { card: number; doom: number }
+  rumorIgnored?: boolean
   log: string[]
   sheetClues: number
   sheetDoom: number
@@ -764,9 +770,11 @@ function resolveMythosToken(game: AzathothGame, token: string) {
       return
     }
     case 'ReckoningToken': {
-      const spaces = Object.values(game.monsters).filter(enemy => monsterDefinition(game.cards[enemy.card]).cultist)
-        .map(enemy => enemy.space)
-      placeDoomInOrder(game, spaces)
+      const sources: ReckoningSource[] = [{ tag: 'SourceScenario' }]
+      if (game.rumor && rumorReckoning(game.cards[game.rumor.card])) {
+        sources.push({ tag: 'SourceHeadline', contents: game.rumor.card })
+      }
+      chooseReckoning(game, sources)
       return
     }
     case 'SpawnMonsterToken':
@@ -868,12 +876,61 @@ function resolveRevealedHeadline(game: AzathothGame) {
 
 function discardHeadline(game: AzathothGame) {
   const headline = game.headline!
-  game.headlineDiscard = [headline.card, ...(game.headlineDiscard ?? [])]
+  if (!headline.reckoning) {
+    const card = coreCard(game, headline.card)
+    if (card?.deck === 'headline' && card.rumor) {
+      discardRumor(game)
+      game.rumor = { card: headline.card, doom: 0 }
+      game.log.push(card.name + ' is added to the codex')
+    } else game.headlineDiscard = [headline.card, ...(game.headlineDiscard ?? [])]
+  }
   if (game.activeCard === headline.card) game.activeCard = null
   game.headline = undefined
   game.encounterEffects = []
   game.encounterTestSuccesses = undefined
   game.test = null
+}
+
+function discardRumor(game: AzathothGame) {
+  if (!game.rumor) return
+  game.headlineDiscard = [game.rumor.card, ...(game.headlineDiscard ?? [])]
+  game.log.push(cardName(game.cards[game.rumor.card]) + ' is discarded')
+  game.rumor = undefined
+  game.rumorIgnored = false
+}
+
+function chooseReckoning(game: AzathothGame, sources: ReckoningSource[]) {
+  const available = sources.filter(source => source.tag === 'SourceScenario' || source.contents === game.rumor?.card)
+  if (available.length === 0) return
+  ask(game, 'Choose the next reckoning to resolve', available.map(source =>
+    choice('SourceLabel', source, { tag: 'ResolveReckoning', contents: source },
+      { tag: 'ChooseReckoning', contents: available.filter(other => other !== source) }),
+  ))
+}
+
+function resolveReckoning(game: AzathothGame, investigator: Investigator, source: ReckoningSource) {
+  if (source.tag === 'SourceScenario') {
+    const spaces = Object.values(game.monsters).filter(enemy => monsterDefinition(game.cards[enemy.card]).cultist)
+      .map(enemy => enemy.space)
+    placeDoomInOrder(game, spaces)
+    return
+  }
+  const effects = rumorReckoning(game.cards[source.contents])
+  if (!effects || game.rumor?.card !== source.contents) return
+  game.headline = { card: source.contents, asked: false, reckoning: true }
+  game.encounterEffects = effects
+  nextEncounterEffect(game, investigator)
+}
+
+function keepRumor(game: AzathothGame, investigator: Investigator) {
+  const effect = game.encounterEffects?.[0]
+  if (effect?.kind !== 'rumor-discard-offer') throw new Error('Missing rumor discard offer')
+  if (effect.comet && game.rumor && ++game.rumor.doom >= 3) {
+    game.queue = [
+      { tag: 'ResolveMythosToken', contents: 'GateBurstToken' }, { tag: 'DiscardRumor' },
+      { tag: 'AdvanceCardEffect' }, ...(game.queue ?? []),
+    ]
+  } else advanceEncounter(game, investigator)
 }
 
 function placeDoomInOrder(game: AzathothGame, spaces: string[]) {
@@ -1050,6 +1107,18 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       } else advanceEncounter(game, investigator)
       break
     }
+    case 'rumor-discard-offer':
+      if (investigator.clues > 0) {
+        ask(game, 'Spend a clue to discard the rumor?', [
+          choice('InvestigatorLabel', investigator.id, { tag: 'PayToDiscardRumor' }),
+          choice('TextLabel', 'Keep the rumor', { tag: 'KeepRumor' }),
+        ])
+      } else keepRumor(game, investigator)
+      break
+    case 'ignore-rumor':
+      game.rumorIgnored = true
+      advanceEncounter(game, investigator)
+      break
     case 'gain': {
       const amount = effect.amount === 'successes' ? game.encounterTestSuccesses ?? 0 : effect.amount
       investigator[effect.resource] += amount
@@ -1112,7 +1181,7 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
     }
     default:
       if (!game.headline) finishEncounter(game)
-      else if (game.headline.asked) discardHeadline(game)
+      else if (game.headline.asked || game.headline.reckoning) discardHeadline(game)
       else ask(game, 'Headline read', [choice('DoneLabel', 'Continue', { tag: 'FinishHeadline' })])
   }
 }
@@ -1276,6 +1345,19 @@ function promptPurchase(game: AzathothGame, investigator: Investigator, effect: 
     return
   }
   const bought = game.encounterPurchases ?? 0
+  const strike = game.rumor && game.cards[game.rumor.card] === 'truckers-strike-leads-to-shortages' && !game.rumorIgnored
+  if (strike && !effect.rumorChecked) {
+    const buy = { ...effect, rumorChecked: true }
+    advanceEncounter(game, investigator, [{
+      kind: 'choose', options: [
+        { label: 'Test influence −1 to ignore it this round', effects: [
+          { kind: 'test', skill: 'Influence', modifier: -1, onPass: [{ kind: 'ignore-rumor' }] }, buy,
+        ] },
+        { label: 'Buy at the raised prices', effects: [buy] },
+      ],
+    }])
+    return
+  }
   if (effect.limit !== undefined && bought >= effect.limit) {
     advanceBuying(game, investigator, effect)
     return
@@ -1283,7 +1365,8 @@ function promptPurchase(game: AzathothGame, investigator: Investigator, effect: 
   const options = piles.display.flatMap(card => {
     const def = coreDrawCards[game.cards[card] as CoreDrawCode]
     if (def?.deck !== 'item' || !(def.traits as readonly string[]).includes(effect.trait)) return []
-    const price = effect.halfPrice ? Math.ceil(def.value / 2) : def.value
+    const value = def.value + (strike ? 2 : 0)
+    const price = effect.halfPrice ? Math.ceil(value / 2) : value
     if (price > investigator.money) return []
     return [choice('CardLabel', card, { tag: 'BuyDisplayCard', contents: { card, price } })]
   })
@@ -1541,6 +1624,7 @@ function dispatch(game: AzathothGame, command: Command) {
       investigator.actionsTaken = 0
       game.activatedMonsters = []
       game.attackedMonsters = []
+      game.rumorIgnored = false
       game.turn = investigator.id
       game.phase = 'ActionPhase'
       game.phasesEntered.push('ActionPhase')
@@ -1556,6 +1640,23 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     case 'ResolveMythosToken':
       resolveMythosToken(game, command.contents)
+      break
+    case 'ChooseReckoning':
+      chooseReckoning(game, command.contents)
+      break
+    case 'ResolveReckoning':
+      resolveReckoning(game, investigator, command.contents)
+      break
+    case 'DiscardRumor':
+      discardRumor(game)
+      break
+    case 'PayToDiscardRumor':
+      investigator.clues--
+      discardRumor(game)
+      advanceEncounter(game, investigator)
+      break
+    case 'KeepRumor':
+      keepRumor(game, investigator)
       break
     case 'PlaceDoomInOrder':
       placeDoomInOrder(game, command.contents)

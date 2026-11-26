@@ -484,9 +484,9 @@ test('Gate Burst shuffles the revealed event with the discard and asks where to 
 
 test('an unresolved headline preserves its draw and queued continuation', () => {
   const game = startMythos('ReadHeadlineToken')
-  const card = putHeadlineOnTop(game, 'rogue-comet-approaches')
+  const card = putHeadlineOnTop(game, 'we-have-no-one-to-blame-but-ourselves')
   choose(game, 'ResolveMythosToken')
-  assert.equal(game.pendingMythos, 'headline:rogue-comet-approaches')
+  assert.equal(game.pendingMythos, 'headline:we-have-no-one-to-blame-but-ourselves')
   assert.equal(game.activeCard, card)
   assert.equal(game.headlineDiscard, undefined)
   assert.equal(game.status, 'Preview complete')
@@ -613,11 +613,115 @@ test('scenario Reckoning places Cultist doom in an adjacent location when on a s
   const destination = 'train-station'
   const before = game.board.spaces[destination].doom
   choose(game, 'ResolveMythosToken')
+  choose(game, 'ResolveReckoning', { tag: 'SourceScenario' })
   assert.equal(game.questions[1].prompt, 'Choose the neighborhood space for the doom')
   choose(game, 'PlaceInitialDoom', destination)
   assert.equal(game.board.spaces[destination].doom, before + 1)
   assert.equal(game.board.spaces['northside--downtown'].doom, 0)
   assert.equal(game.activeToken, 'ReckoningToken')
+})
+
+test('reading a rumor installs it in the codex and replaces the previous rumor', () => {
+  const game = startMythos('ReadHeadlineToken')
+  const old = putHeadlineOnTop(game, 'rogue-comet-approaches')
+  game.coreDrawPiles.headline.shift()
+  game.rumor = { card: old, doom: 2 }
+  const replacement = putHeadlineOnTop(game, 'truckers-strike-leads-to-shortages')
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.questions[1].prompt, 'Headline read')
+  choose(game, 'FinishHeadline')
+  assert.deepEqual(game.rumor, { card: replacement, doom: 0 })
+  assert.deepEqual(game.headlineDiscard, [old])
+  assert.equal(game.activeToken, 'ReadHeadlineToken')
+})
+
+function activeRumor(game, code, doom = 0) {
+  const card = putHeadlineOnTop(game, code)
+  game.coreDrawPiles.headline.shift()
+  game.rumor = { card, doom }
+  return card
+}
+
+test('a Full Moon reckoning can precede the scenario, assign horror, and be discarded for a clue', () => {
+  let game = startMythos('ReckoningToken')
+  const rumor = activeRumor(game, 'full-moon-linked-to-aberrant-behavior')
+  game.investigators['agnes-baker'].clues = 1
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.questions[1].choices.length, 2)
+  choose(game, 'ResolveReckoning', { tag: 'SourceHeadline', contents: rumor })
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 1 })
+  choose(game, 'FinishEncounterTest')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(game.investigators['agnes-baker'].horror, 2)
+  choose(game, 'PayToDiscardRumor')
+  assert.equal(game.investigators['agnes-baker'].clues, 0)
+  assert.equal(game.rumor, undefined)
+  assert.deepEqual(game.headlineDiscard, [rumor])
+  choose(game, 'ResolveReckoning', { tag: 'SourceScenario' })
+  assert.equal(game.activeToken, 'ReckoningToken')
+})
+
+test('Astronomers places doom after a failed Will test and keeps the rumor when no clue can be paid', () => {
+  const game = startMythos('ReckoningToken')
+  const rumor = activeRumor(game, 'astronomers-chuffed-as-stars-align')
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'ResolveReckoning', { tag: 'SourceHeadline', contents: rumor })
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 1 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(game.questions[1].prompt, 'Choose the neighborhood space for the doom')
+  const space = game.questions[1].choices[0].label.contents
+  const before = game.board.spaces[space].doom
+  choose(game, 'PlaceInitialDoom', space)
+  assert.equal(game.board.spaces[space].doom, before + 1)
+  assert.deepEqual(game.rumor, { card: rumor, doom: 0 })
+  assert.equal(game.questions[1].prompt, 'Choose the next reckoning to resolve')
+})
+
+test('the Comet’s third doom resolves the whole Gate Burst before discarding the rumor', () => {
+  const game = startMythos('ReckoningToken')
+  const rumor = activeRumor(game, 'rogue-comet-approaches', 2)
+  const event = game.scenarioEvents.deck[0]
+  const location = game.board.neighborhoods[azathothEvents[game.cards[event]].neighborhood]
+  for (const space of location.spaces) game.board.spaces[space].doom = 0
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'ResolveReckoning', { tag: 'SourceHeadline', contents: rumor })
+  assert.deepEqual(game.rumor, { card: rumor, doom: 3 })
+  assert.equal(game.activeCard, event)
+  choose(game, 'PlaceInitialDoom', location.spaces[0])
+  assert.ok(game.rumor)
+  choose(game, 'PlaceInitialDoom', location.spaces[1])
+  assert.ok(location.spaces.every(space => game.board.spaces[space].doom === 1))
+  assert.equal(game.rumor, undefined)
+  assert.deepEqual(game.headlineDiscard, [rumor])
+  assert.equal(game.questions[1].prompt, 'Choose the next reckoning to resolve')
+})
+
+test('Truckers’ Strike raises the value before halving it or can be ignored on an Influence success', () => {
+  for (const ignore of [false, true]) {
+    const game = eventEncounter('aoa-event-13', 'curiositie-shoppe', 'agnes-baker', undefined, false)
+    activeRumor(game, 'truckers-strike-leads-to-shortages')
+    const piles = game.coreDrawPiles
+    const curio = Number(Object.keys(game.cards).find(id => game.cards[id] === 'secret-page'))
+    const remaining = [...piles.display, ...piles.item].filter(id => id !== curio)
+    piles.display = [curio, ...remaining.slice(0, 4)]
+    piles.item = remaining.slice(4)
+    choose(game, 'ResolveEncounter')
+    choose(game, 'ChooseEncounterEffect', ignore ? 'Test influence −1 to ignore it this round' : 'Buy at the raised prices')
+    if (ignore) {
+      choose(game, 'RollEncounterTest')
+      assert.equal(game.test.dice.length, 1)
+      game.test.dice[0].value = 6
+      choose(game, 'FinishEncounterTest')
+      choose(game, 'ContinueEncounterTest')
+      assert.equal(game.rumorIgnored, true)
+    }
+    choose(game, 'BuyDisplayCard', curio)
+    assert.equal(game.investigators['agnes-baker'].money, ignore ? 1 : 0)
+  }
 })
 
 function putMonsterOnBottom(game, code) {

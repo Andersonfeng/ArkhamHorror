@@ -87,7 +87,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Acquisition, item effects and expansion data"]
+    "remaining": ["Item deck gains, purchase modifiers and acquisition hooks", "Ongoing item effects and expansion data"]
   },
   "backend/ah3e/library/AH3e/Content/Allies.hs": {
     "ts": ["backend-node/src/core-draw-cards.ts", "backend-node/src/azathoth.ts"],

@@ -68,6 +68,9 @@ type Command =
   | { tag: 'SpendForReroll'; contents: RerollCost }
   | { tag: 'RerollDie'; contents: [RerollCost, number] }
   | { tag: 'AceOfSwords'; contents: boolean }
+  | { tag: 'FinishBuying'; contents?: number }
+  | { tag: 'BuyDisplayCard'; contents: { card: number; price: number } }
+  | { tag: 'CycleDisplayCard'; contents: { card: number; remaining: number } }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -133,6 +136,7 @@ export interface AzathothGame {
   } | null
   encounterEffects?: EncounterEffect[]
   encounterTestSuccesses?: number
+  encounterPurchases?: number
   encounterDecks?: { street: number[]; northside: number[] }
   scenarioEvents?: { deck: number[]; discard: number[]; neighborhoods: Record<string, number[]> }
   monsterDeck?: number[]
@@ -173,7 +177,10 @@ function addCard(game: AzathothGame, code: CardCode | AnomalyCode) {
 }
 
 function gainAsset(game: AzathothGame, investigator: Investigator, code: CardCode) {
-  const card = addCard(game, code)
+  attachAsset(game, investigator, addCard(game, code))
+}
+
+function attachAsset(game: AzathothGame, investigator: Investigator, card: number) {
   investigator.assets.push(card)
   game.assets[card] = { card, owner: investigator.id, damage: 0, horror: 0, flipped: false }
 }
@@ -215,8 +222,12 @@ function prepareCoreDrawPiles(game: AzathothGame, piles: NonNullable<AzathothGam
     piles[pile] = shuffled.cards
   }
   piles.headline = piles.headline.slice(0, 13)
-  piles.display = piles.item.splice(0, 5)
+  refillDisplay(piles)
   game.coreDrawPiles = piles
+}
+
+function refillDisplay(piles: NonNullable<AzathothGame['coreDrawPiles']>) {
+  if (piles.display.length < 5) piles.display.push(...piles.item.splice(0, 5 - piles.display.length))
 }
 
 function prepareMonsterDeck(game: AzathothGame) {
@@ -458,6 +469,7 @@ function finishEncounter(game: AzathothGame) {
   game.encounter = null
   game.encounterEffects = []
   game.encounterTestSuccesses = undefined
+  game.encounterPurchases = undefined
   game.test = null
   game.phase = 'MythosPhase'
   game.phasesEntered.push('MythosPhase')
@@ -521,6 +533,9 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       else advanceEncounter(game, investigator)
       break
     }
+    case 'buy':
+      promptPurchase(game, investigator, effect)
+      break
     case 'focus':
       focusQuestion(game, investigator)
       break
@@ -539,6 +554,52 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
     default:
       finishEncounter(game)
   }
+}
+
+function promptPurchase(game: AzathothGame, investigator: Investigator, effect: Extract<EncounterEffect, {kind: 'buy'}>) {
+  const piles = game.coreDrawPiles
+  if (!piles) {
+    game.status = 'Preview complete'
+    game.log.push('This save predates the item display setup.')
+    return
+  }
+  const bought = game.encounterPurchases ?? 0
+  if (effect.limit !== undefined && bought >= effect.limit) {
+    advanceBuying(game, investigator, effect)
+    return
+  }
+  const options = piles.display.flatMap(card => {
+    const def = coreDrawCards[game.cards[card] as CoreDrawCode]
+    if (def?.deck !== 'item' || !(def.traits as readonly string[]).includes(effect.trait)) return []
+    const price = effect.halfPrice ? Math.ceil(def.value / 2) : def.value
+    if (price > investigator.money) return []
+    return [choice('CardLabel', card, { tag: 'BuyDisplayCard', contents: { card, price } })]
+  })
+  ask(game, 'Buy from the display', [
+    choice('DoneLabel', 'Done', { tag: 'FinishBuying' }),
+    ...options,
+  ])
+}
+
+function advanceBuying(game: AzathothGame, investigator: Investigator, effect: Extract<EncounterEffect, {kind: 'buy'}>) {
+  const bought = game.encounterPurchases ?? 0
+  game.encounterPurchases = undefined
+  advanceEncounter(game, investigator, bought > 0 ? effect.ifBought : undefined)
+}
+
+function promptDisplayCycle(game: AzathothGame, investigator: Investigator, remaining: number) {
+  const effect = game.encounterEffects?.[0]
+  if (effect?.kind !== 'buy' || !game.coreDrawPiles) throw new Error('Missing display purchase')
+  if (remaining === 0 || game.coreDrawPiles.display.length === 0) {
+    advanceBuying(game, investigator, effect)
+    return
+  }
+  ask(game, 'You may discard a card from the display', [
+    choice('DoneLabel', 'Done', { tag: 'FinishBuying', contents: 0 }),
+    ...game.coreDrawPiles.display.map(card =>
+      choice('CardLabel', card, { tag: 'CycleDisplayCard', contents: { card, remaining: remaining - 1 } }),
+    ),
+  ])
 }
 
 function advanceEncounter(game: AzathothGame, investigator: Investigator, prepend: EncounterEffect[] = []) {
@@ -859,6 +920,39 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'SkipEncounterEffect':
       advanceEncounter(game, investigator)
       break
+    case 'FinishBuying': {
+      const effect = game.encounterEffects?.[0]
+      if (effect?.kind !== 'buy') throw new Error('Missing display purchase')
+      if (command.contents !== 0 && !game.encounterPurchases) promptDisplayCycle(game, investigator, 2)
+      else advanceBuying(game, investigator, effect)
+      break
+    }
+    case 'BuyDisplayCard': {
+      const effect = game.encounterEffects?.[0]
+      const piles = game.coreDrawPiles
+      const { card, price } = command.contents
+      if (!piles || effect?.kind !== 'buy' || !piles.display.includes(card) || investigator.money < price) {
+        throw new Error('Invalid display purchase')
+      }
+      investigator.money -= price
+      piles.display = piles.display.filter(id => id !== card)
+      attachAsset(game, investigator, card)
+      refillDisplay(piles)
+      game.encounterPurchases = (game.encounterPurchases ?? 0) + 1
+      game.log.push('@' + investigator.id + ' buys ' + cardName(game.cards[card]) + ' for $' + price)
+      promptPurchase(game, investigator, effect)
+      break
+    }
+    case 'CycleDisplayCard': {
+      const piles = game.coreDrawPiles
+      const { card, remaining } = command.contents
+      if (!piles?.display.includes(card)) throw new Error('Card is not in the display')
+      piles.display = piles.display.filter(id => id !== card)
+      piles.item.push(card)
+      refillDisplay(piles)
+      promptDisplayCycle(game, investigator, remaining)
+      break
+    }
     case 'TradeRemnant':
       investigator.remnants--
       investigator.money += 3

@@ -243,3 +243,38 @@ test('a focus reroll chooses one die, spends the token, and opens the Ace of Swo
   assert.equal(game.investigators['daniela-reyes'].horror, 1)
   assert.equal(game.questions[1].prompt, 'Modify your dice')
 })
+
+test('event 13 rounds a Curio purchase up, refills the display, and then grants its clue', () => {
+  let game = eventEncounter('aoa-event-13', 'curiositie-shoppe', 'agnes-baker', undefined, false)
+  const piles = game.coreDrawPiles
+  const secretPage = Number(Object.keys(game.cards).find(id => game.cards[id] === 'secret-page'))
+  const combined = [...piles.display, ...piles.item].filter(id => id !== secretPage)
+  piles.display = [secretPage, ...combined.slice(0, 4)]
+  piles.item = combined.slice(4)
+  const next = piles.item[0]
+  choose(game, 'ResolveEncounter')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'BuyDisplayCard', secretPage)
+  const investigator = game.investigators['agnes-baker']
+  assert.equal(investigator.money, 1)
+  assert.equal(investigator.clues, 1)
+  assert.ok(investigator.assets.includes(secretPage))
+  assert.ok(!game.coreDrawPiles.display.includes(secretPage))
+  assert.equal(game.coreDrawPiles.display.at(-1), next)
+  assert.equal(game.phase, 'MythosPhase')
+})
+
+test('passing on event 3 purchases permits two display replacements without granting a clue', () => {
+  const game = eventEncounter('aoa-event-03', 'general-store')
+  const piles = game.coreDrawPiles
+  const [first, second] = piles.display
+  const replenishment = piles.item.slice(0, 2)
+  choose(game, 'FinishBuying')
+  assert.equal(game.questions[1].prompt, 'You may discard a card from the display')
+  choose(game, 'CycleDisplayCard', first)
+  choose(game, 'CycleDisplayCard', second)
+  assert.deepEqual(piles.item.slice(-2), [first, second])
+  assert.deepEqual(piles.display.slice(-2), replenishment)
+  assert.equal(game.investigators['agnes-baker'].clues, 0)
+  assert.equal(game.phase, 'MythosPhase')
+})

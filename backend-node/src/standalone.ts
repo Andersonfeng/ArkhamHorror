@@ -54,10 +54,10 @@ function requiredText(body: Record<string, unknown>, field: string, maxLength: n
   return value
 }
 
-export function createStandalone(database: string, assetHost: string | null) {
+export function createStandalone(database: string, assetHost: string | null, createGame?: ConstructorParameters<typeof Tables>[1]) {
   const db = new DatabaseSync(database)
   const accounts = new Accounts(db)
-  const tables = new Tables(db)
+  const tables = new Tables(db, createGame)
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 })
   const rooms = new Map<string, Set<WebSocket>>()
 

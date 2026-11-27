@@ -62,6 +62,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 32. Added Downtown's eight cards and 24 branches, completing the ordinary encounter deck mappings for the five Approach of Azathoth neighborhoods. Implemented the two-die craps payout, the one-die Clover Club gathering reaction, The Moon's focus allowance, and the seeded reroll choices for Daniel Chesterfield and Ace of Rods. Tests cover the payout bands and save/restore during Daniel's reroll. Three other Core Set neighborhoods and reference traces remain pending.
 
+33. Replayed a seeded solo game from lobby table creation to Blind Chaos in round 11. The integration test submits only normal lobby answers, restarts the Node service against the same SQLite database after round five, verifies the saved question, and checks that the endpoint rejects further answers after defeat. A separate engine trace checks phase and codex transitions. The lobby test injects a game constructor to fix the seed without exposing a client option. A local survey of 100 seeds using the same choice strategy found 28 reaching Blind Chaos and 72 stopping at the two-investigator roster limit. These counts characterize that strategy and are not Haskell parity evidence.
+
 ## Next dependency chain
 
-Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.
+Extend the Core Set investigator roster, including starting possessions and investigator reactions, so the round-end replacement path can run to the actual no-investigators-remain outcome. Add seeded win traces and compare setup and runtime traces with `AH3e.Engine.Setup` and `AH3e.Engine.Run` before treating the scenario as equivalent.

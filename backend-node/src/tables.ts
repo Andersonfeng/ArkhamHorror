@@ -45,9 +45,11 @@ function summary(table: Table) {
 
 export class Tables {
   private readonly db: DatabaseSync
+  private readonly createGame: (player: number) => AzathothGame
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, createGame = newAzathothGame) {
     this.db = db
+    this.createGame = createGame
     db.exec('CREATE TABLE IF NOT EXISTS third_edition_preview_tables (' +
       'id TEXT PRIMARY KEY, host_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, ' +
       'version INTEGER NOT NULL, payload TEXT NOT NULL) STRICT')
@@ -101,7 +103,7 @@ export class Tables {
     switch (action) {
       case 'start':
         if (table.game) throw new TableError(409, 'The game has already started')
-        table.game = newAzathothGame(1)
+        table.game = this.createGame(1)
         break
       case 'answer': {
         if (body.version !== table.version) throw new TableError(409, 'The question has changed')

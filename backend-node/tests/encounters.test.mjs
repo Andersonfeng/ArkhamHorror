@@ -16,6 +16,35 @@ function choose(game, tag, contents) {
   assert.ok(answerAzathoth(game, 1, index))
 }
 
+test('a seeded solo table reaches Blind Chaos through normal choices and a saved continuation', () => {
+  let game = newAzathothGame(1, '0')
+  const optional = new Set(['EndTurn', 'SkipEncounterEffect', 'FinishEncounterTest', 'FinishBuying', 'FinishMove'])
+  const phases = new Set()
+  const visitedCodex = new Set()
+  let resumed = false
+  for (let step = 0; step < 200 && game.status === 'InProgress'; step++) {
+    phases.add(game.phase)
+    for (const card of game.codex) visitedCodex.add(card.number)
+    const question = game.questions[1]
+    assert.ok(question, 'Missing question in round ' + game.round + ' during ' + game.phase)
+    if (!resumed && game.round >= 5) {
+      game = JSON.parse(JSON.stringify(game))
+      resumeActionPreview(game)
+      resumed = true
+    }
+    const index = question.choices.findIndex(option => optional.has(option.messages[0]?.tag))
+    assert.ok(answerAzathoth(game, 1, index < 0 ? 0 : index))
+  }
+  assert.equal(resumed, true)
+  assert.deepEqual([...phases], ['SetupPhase', 'ActionPhase', 'MonsterPhase', 'EncounterPhase', 'MythosPhase'])
+  for (const number of [3, 5, 8, 9]) assert.ok(visitedCodex.has(number), 'Missing codex entry ' + number)
+  assert.equal(game.round, 11)
+  assert.equal(game.sheetDoom, 13)
+  assert.deepEqual(azathothView(game).game.status, { tag: 'Lost', contents: 'Blind Chaos' })
+  assert.deepEqual(game.queue, [])
+  assert.equal(answerAzathoth(game, 1, 0), false)
+})
+
 function encounterAt(space, code) {
   const game = newAzathothGame(1, '1')
   choose(game, 'SelectInvestigator', 'agnes-baker')

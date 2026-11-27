@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createStandalone } from '../src/standalone.ts'
+import { newAzathothGame } from '../src/azathoth.ts'
 
-async function serve(database, run) {
-  const server = createStandalone(database, null)
+async function serve(database, run, createGame) {
+  const server = createStandalone(database, null, createGame)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const origin = 'http://127.0.0.1:' + server.address().port
@@ -23,6 +24,62 @@ async function serve(database, run) {
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
   }
 }
+
+test('a seeded table resumes after restart and reaches Blind Chaos through the lobby API', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'arkham-finale-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const database = join(directory, 'accounts.sqlite')
+  const optional = new Set(['EndTurn', 'SkipEncounterEffect', 'FinishEncounterTest', 'FinishBuying', 'FinishMove'])
+  let token, path, checkpoint
+  async function play(request, table, until) {
+    for (let step = 0; step < 200 && table.view.game.status === 'InProgress' && !until(table.view.game); step++) {
+      const question = table.view.game.questions[1]
+      assert.ok(question, 'Missing question in round ' + table.view.game.round)
+      const preferred = question.choices.findIndex(option => optional.has(option.messages[0]?.tag))
+      const response = await request(path + '/answer', {
+        method: 'POST', token, data: { player: 1, choice: Math.max(0, preferred), version: table.version },
+      })
+      assert.equal(response.status, 200)
+      table = await response.json()
+    }
+    return table
+  }
+  await serve(database, async request => {
+    const registration = await request('/api/v1/register', {
+      method: 'POST',
+      data: { username: 'Ada', email: 'ada@example.test', password: 'example password' },
+    })
+    assert.equal(registration.status, 200)
+    token = (await registration.json()).token
+    const created = await request('/api/v1/3ed/tables', {
+      method: 'POST', token,
+      data: { seats: 1, expansions: ['CoreSet'], mode: 'StandardMode', scenario: 'approach-of-azathoth' },
+    })
+    assert.equal(created.status, 200)
+    path = '/api/v1/3ed/tables/' + (await created.json()).id
+    const start = await request(path + '/start', { method: 'POST', data: {}, token })
+    assert.equal(start.status, 200)
+    checkpoint = await play(request, await start.json(), game => game.round === 5)
+    assert.equal(checkpoint.view.game.round, 5)
+  }, player => newAzathothGame(player, '0'))
+  await serve(database, async request => {
+    const saved = await request(path, { token })
+    assert.equal(saved.status, 200)
+    const table = await saved.json()
+    assert.equal(table.version, checkpoint.version)
+    assert.deepEqual(table.view.game.questions, checkpoint.view.game.questions)
+    const finished = await play(request, table, () => false)
+    assert.equal(finished.view.game.sheetDoom, 13)
+    assert.equal(finished.view.game.round, 11)
+    assert.deepEqual(finished.view.game.status, { tag: 'Lost', contents: 'Blind Chaos' })
+    assert.deepEqual(finished.view.game.questions, {})
+    assert.deepEqual(finished.view.game.queue, [])
+    const answer = await request(path + '/answer', {
+      method: 'POST', token, data: { player: 1, choice: 0, version: finished.version },
+    })
+    assert.equal(answer.status, 400)
+  })
+})
 
 test('persists local accounts and settings across restarts and revokes sessions on deletion', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'arkham-node-'))

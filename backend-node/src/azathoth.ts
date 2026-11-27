@@ -5,7 +5,10 @@ import { azathothEvents, type EventCode } from './azathoth-events.ts'
 import { azathothMonsters, monsterDefinition, type AzathothMonsterCode } from './azathoth-monsters.ts'
 import { coreDrawCards, type CoreDrawCode } from './core-draw-cards.ts'
 import { closestSpaces, shortestSteps } from './board-path.ts'
-import { encounterRules, eventEncounterRules, streetEncounterRules, type EncounterCost, type EncounterEffect, type Skill } from './encounters.ts'
+import {
+  eventEncounterRules, northsideEncounterRules, northsideSpecials, streetEncounterRules,
+  type EncounterCost, type EncounterEffect, type NorthsideSpecial, type Skill,
+} from './encounters.ts'
 import { drawInt, shuffleCards } from './game-random.ts'
 import { submitChoice } from './game-queue.ts'
 import { drawBottom, drawTop, shuffleIntoTopTwo } from './game-deck.ts'
@@ -36,12 +39,14 @@ const cards = {
   'archive-7': ['A Strange Barrier', 'archive/007'],
   'archive-8': ['Azathoth Awakens!', 'archive/008'],
   'archive-9': ['The Future', 'archive/009'],
-  'northside-05': ['Northside 5/8', null],
   blessed: ['Blessed / Cursed', 'conditions/blessed'],
 } as const
 type StreetCardCode = keyof typeof streetEncounterRules
 const streetCodes = Object.keys(streetEncounterRules) as StreetCardCode[]
-type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode | CoreDrawCode | DarkPactCode | StreetCardCode
+type NorthsideCardCode = keyof typeof northsideEncounterRules
+const northsideCodes = Object.keys(northsideEncounterRules) as NorthsideCardCode[]
+type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode | CoreDrawCode | DarkPactCode
+  | StreetCardCode | NorthsideCardCode | NorthsideSpecial
 type AnomalyCode = `temporal-fissure-${string}`
 const anomalyCodes = Array.from({ length: 12 }, (_, index): AnomalyCode =>
   `temporal-fissure-${String(index + 1).padStart(2, '0')}`,
@@ -50,6 +55,7 @@ type InvestigatorId = keyof typeof starting
 const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
 type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack' | 'Evade' | 'Ward' | 'Research'
   | 'RevealRitualMarker' | 'StopRitual' | 'ErectProtectiveWard' | 'MoveToFuture' | 'PrepareElderSign'
+  | 'OpenLuggage'
 interface MoveState {
   investigator: InvestigatorId
   remaining: number
@@ -124,6 +130,8 @@ type Command =
   | { tag: 'ServantDrag'; contents: [number, string] }
   | { tag: 'ResearchClues'; contents: number }
   | { tag: 'RemoveEncounterDoom'; contents: [string, number] }
+  | { tag: 'HomunculusReroll'; contents: [number, boolean] }
+  | { tag: 'HomunculusRerollDie'; contents: number }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
   | { tag: 'FlipDejaVu' | 'FinishDejaVu' }
@@ -137,7 +145,7 @@ type Question = { prompt: string; choices: Choice[] }
 interface Investigator {
   id: InvestigatorId
   player: number
-  status: 'Joining' | 'Playing' | 'Defeated' | 'Devoured'
+  status: 'Joining' | 'Playing' | 'Defeated' | 'Devoured' | 'Retired'
   space: string | null
   money: number
   damage: number
@@ -170,7 +178,10 @@ export interface AzathothGame {
   board: ReturnType<typeof azathothBoard>
   investigators: Partial<Record<InvestigatorId, Investigator>>
   cards: Record<string, CardCode | AnomalyCode>
-  assets: Record<string, { card: number; owner: InvestigatorId; damage: number; horror: number; flipped: boolean }>
+  assets: Record<string, {
+    card: number; owner: InvestigatorId; damage: number; horror: number; flipped: boolean
+    attachedTo?: number; usedInRound?: number
+  }>
   monsters: Record<string, {
     card: number; space: string; damage: number
     state: { tag: 'Ready' | 'Exhausted' } | { tag: 'Engaged'; contents: InvestigatorId[] }
@@ -207,6 +218,7 @@ export interface AzathothGame {
   encounterTestSuccesses?: number
   encounterPurchases?: number
   encounterDecks?: { street: number[]; northside: number[] }
+  specialDeck?: number[]
   scenarioEvents?: { deck: number[]; discard: number[]; neighborhoods: Record<string, number[]> }
   monsterDeck?: number[]
   coreDrawPiles?: { headline: number[]; item: number[]; ally: number[]; spell: number[]; display: number[] }
@@ -223,6 +235,7 @@ export interface AzathothGame {
     attackTarget?: number
     evade?: boolean
     scenarioAction?: { kind: 'Ward'; space: string } | { kind: 'Research' | 'ElderSign' }
+      | { kind: 'OpenLuggage'; card: number }
     step: 'DeterminePool' | 'ManipulateDice' | 'TestResolved'
     dice: { value: number }[]
   } | null
@@ -235,6 +248,7 @@ export const azathothCardArt = Object.fromEntries(
     ...Object.entries(coreDrawCards).map(([code, def]) => [code, def.art]),
     ...anomalyCodes.map(code => [code, 'anomalies/' + code]),
     ...Object.keys(darkPacts).map(code => [code, 'conditions/' + code]),
+    ...Object.keys(northsideSpecials).map(code => [code, 'special/' + code]),
   ],
 )
 
@@ -325,18 +339,19 @@ function prepareMonsterDeck(game: AzathothGame) {
 }
 
 function prepareEncounterDecks(game: AzathothGame) {
-  if (!game.encounterDecks) {
-    const northside = shuffleCards(game.seed ?? String(randomInt(0, 2 ** 30 + 1)), [addCard(game, 'northside-05')])
-    game.seed = northside.seed
-    game.encounterDecks = { street: [], northside: northside.cards }
-  }
+  game.encounterDecks ??= { street: [], northside: [] }
+  let seed = game.seed ?? String(randomInt(0, 2 ** 30 + 1))
   const allocated = new Set(Object.values(game.cards))
-  const missing = streetCodes.filter(code => !allocated.has(code))
-  if (missing.length) {
-    const street = shuffleCards(game.seed!, missing.map(code => addCard(game, code)))
-    game.seed = street.seed
-    game.encounterDecks.street.push(...street.cards)
+  const northside = game.scenarioEvents?.neighborhoods.northside ?? game.encounterDecks.northside
+  for (const [codes, deck] of [[northsideCodes, northside], [streetCodes, game.encounterDecks.street]] as const) {
+    const missing = codes.filter(code => !allocated.has(code))
+    if (missing.length === 0) continue
+    const shuffled = shuffleCards(seed, missing.map(code => addCard(game, code)))
+    seed = shuffled.seed
+    deck.push(...shuffled.cards)
   }
+  game.seed = seed
+  game.specialDeck ??= (Object.keys(northsideSpecials) as NorthsideSpecial[]).map(code => addCard(game, code))
   return game.encounterDecks
 }
 
@@ -348,6 +363,8 @@ function eventDefinition(game: AzathothGame, card: number) {
 
 function cardName(code: CardCode | AnomalyCode) {
   if (Object.hasOwn(streetEncounterRules, code)) return 'Street ' + Number(code.slice(-2)) + '/8'
+  if (Object.hasOwn(northsideEncounterRules, code)) return 'Northside ' + Number(code.slice(-2)) + '/8'
+  if (Object.hasOwn(northsideSpecials, code)) return northsideSpecials[code as NorthsideSpecial]
   if (Object.hasOwn(azathothEvents, code)) return 'Event ' + Number(code.slice(-2)) + '/24'
   if (Object.hasOwn(azathothMonsters, code)) return azathothMonsters[code as AzathothMonsterCode].name
   if (Object.hasOwn(coreDrawCards, code)) return coreDrawCards[code as CoreDrawCode].name
@@ -639,6 +656,7 @@ function nextAttack(game: AzathothGame, investigator: Investigator) {
 }
 
 function harmCapacity(game: AzathothGame, card: number, stat: HarmStat) {
+  if (game.cards[card] === 'wooden-homunculus') return stat === 'damage' ? 3 : 0
   const def = coreCard(game, card)
   if (!def) return 0
   if (stat === 'damage') return 'health' in def ? def.health : 0
@@ -717,7 +735,7 @@ function continueHarm(game: AzathothGame, investigator: Investigator, plan: Harm
   else if (plan.resume === 'encounter') advanceEncounter(game, investigator)
 }
 
-function defeatInvestigator(game: AzathothGame, investigator: Investigator, status: 'Defeated' | 'Devoured' = 'Defeated') {
+function defeatInvestigator(game: AzathothGame, investigator: Investigator, status: 'Defeated' | 'Devoured' | 'Retired' = 'Defeated') {
   if (investigator.status !== 'Playing' && investigator.status !== 'Joining') return
   for (const enemy of Object.values(game.monsters)) {
     if (enemy.state.tag === 'Engaged' && enemy.state.contents.includes(investigator.id)) enemy.state = { tag: 'Exhausted' }
@@ -736,7 +754,7 @@ function defeatInvestigator(game: AzathothGame, investigator: Investigator, stat
   clearEncounter(game)
   game.log.push(investigatorDefs[investigator.id].name + ' is ' + status.toLowerCase())
   continueAfterDefeat(game)
-  placeSheetDoom(game)
+  if (status !== 'Retired') placeSheetDoom(game)
 }
 
 function continueAfterDefeat(game: AzathothGame) {
@@ -803,9 +821,10 @@ function beginEncounter(game: AzathothGame, investigator: Investigator) {
     return
   }
   const streetCard = top === undefined ? undefined : streetEncounterRules[game.cards[top] as StreetCardCode]
+  const neighborhoodCard = top === undefined ? undefined : northsideEncounterRules[game.cards[top] as NorthsideCardCode]
   const effects = eventEffects ?? (street && type
     ? streetCard?.[type as keyof typeof streetEncounterRules['street-05']]
-    : encounterRules['northside-05'][space?.id as keyof typeof encounterRules['northside-05']])
+    : neighborhoodCard?.[space?.id as keyof typeof northsideEncounterRules['northside-05']])
   if (!effects) {
     game.status = 'Preview complete'
     if (game.log.at(-1) !== 'Encounter for this location is pending migration.') {
@@ -1245,6 +1264,10 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       if (neighborhood && neighborhood.clues > 0 && game.encounter) {
         neighborhood.clues--
         investigator.clues++
+        if (investigator.assets.some(card => game.cards[card] === 'reporting-gig')) {
+          investigator.money += 2
+          game.log.push('@' + investigator.id + ' gains 2 dollars from Reporting Gig')
+        }
         game.encounter.gainedNeighborhoodClue = true
         game.log.push('@' + investigator.id + ' gains 1 clue from ' + neighborhood.name)
       }
@@ -1345,6 +1368,25 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
     case 'become-delayed':
       investigator.delayed = true
       advanceEncounter(game, investigator)
+      break
+    case 'gain-special': {
+      const deck = game.specialDeck ?? []
+      const card = deck.find(id => game.cards[id] === effect.code)
+      if (card !== undefined) {
+        deck.splice(deck.indexOf(card), 1)
+        attachAsset(game, investigator, card)
+        game.log.push('@' + investigator.id + ' gains ' + cardName(game.cards[card]))
+        if (effect.code === 'abandoned-luggage') {
+          for (const item of game.coreDrawPiles?.item.splice(0, 2) ?? []) {
+            game.assets[item] = { card: item, owner: investigator.id, damage: 0, horror: 0, flipped: true, attachedTo: card }
+          }
+        }
+      }
+      advanceEncounter(game, investigator)
+      break
+    }
+    case 'retire':
+      defeatInvestigator(game, investigator, 'Retired')
       break
     case 'spawn-monster': {
       const at = effect.at === 'here' ? investigator.space : unstableSpace(game)
@@ -1460,7 +1502,7 @@ function matchesAssetType(game: AzathothGame, card: number, type: 'item' | 'spel
   const def = coreCard(game, card)
   if (def) return def.deck === type
   return type === 'spell' ? code === 'storm-of-spirits'
-    : ['gabriel', 'wrench', 'ace-of-swords', 'heirloom-of-hyperborea'].includes(code)
+    : ['gabriel', 'wrench', 'ace-of-swords', 'heirloom-of-hyperborea', 'wooden-homunculus', 'abandoned-luggage'].includes(code)
 }
 
 function headlineDiscardCandidates(
@@ -1709,6 +1751,15 @@ function rollEncounterTest(game: AzathothGame, investigator: Investigator) {
 function askForRerolls(game: AzathothGame, investigator: Investigator) {
   const choices = [choice('DoneLabel', 'Finish test', { tag: 'FinishEncounterTest' })]
   if (game.test?.dice.length) {
+    const homunculus = investigator.assets.find(card =>
+      game.cards[card] === 'wooden-homunculus' && game.assets[card].usedInRound !== game.round,
+    )
+    if (game.test.attackTarget !== undefined && homunculus !== undefined) {
+      choices.push(
+        choice('TextLabel', 'Wooden Homunculus: reroll one die', { tag: 'HomunculusReroll', contents: [homunculus, false] }),
+        choice('TextLabel', 'Wooden Homunculus: reroll all dice', { tag: 'HomunculusReroll', contents: [homunculus, true] }),
+      )
+    }
     for (const skill of skills) {
       if (investigator.focus[skill]) choices.push(choice('SkillLabel', skill, {
         tag: 'SpendForReroll', contents: { kind: 'focus', skill },
@@ -1724,8 +1775,13 @@ function askForRerolls(game: AzathothGame, investigator: Investigator) {
 function discardAsset(game: AzathothGame, investigator: Investigator, card: number) {
   investigator.assets = investigator.assets.filter(id => id !== card)
   delete game.assets[card]
+  for (const asset of Object.values(game.assets)) {
+    if (asset.attachedTo === card) discardAsset(game, investigator, asset.card)
+  }
   const def = coreCard(game, card)
-  if (game.coreDrawPiles && def && def.deck !== 'headline') {
+  if (Object.hasOwn(northsideSpecials, game.cards[card])) {
+    game.specialDeck = [card, ...(game.specialDeck ?? [])]
+  } else if (game.coreDrawPiles && def && def.deck !== 'headline') {
     game.coreDrawPiles[def.deck].push(card)
   } else {
     game.returnedAssets ??= { conditions: [], starting: [] }
@@ -1770,6 +1826,16 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
           finishFuture(game, 'Won')
           return
         }
+      }
+    } else if (scenarioAction.kind === 'OpenLuggage') {
+      if (successes > 0) {
+        for (const item of Object.values(game.assets)) {
+          if (item.attachedTo !== scenarioAction.card) continue
+          item.attachedTo = undefined
+          item.flipped = false
+          investigator.assets.push(item.card)
+        }
+        discardAsset(game, investigator, scenarioAction.card)
       }
     } else {
       const max = Math.min(successes, investigator.clues)
@@ -1908,6 +1974,7 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
   const restricted = hasRestrictingMonster(game, investigator)
   const actions: Action[] = restricted ? [] : ['GatherResources', 'Move']
   if (!restricted && investigator.clues > 0) actions.push('Research')
+  if (!restricted && investigator.assets.some(card => game.cards[card] === 'abandoned-luggage')) actions.push('OpenLuggage')
   if (!restricted && game.board.spaces[investigator.space ?? '']?.doom > 0) actions.push('Ward')
   if (skills.some(skill => !investigator.focus[skill])) actions.push('Focus')
   if (Object.values(game.monsters).some(monster => monster.space === investigator.space)) actions.push('Attack')
@@ -1929,6 +1996,7 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
     RevealRitualMarker: 'Profane Ritual', StopRitual: 'Stop the ritual',
     ErectProtectiveWard: 'Erect a protective ward over Arkham',
     MoveToFuture: 'Move to the future', PrepareElderSign: 'Prepare the Elder Sign ritual',
+    OpenLuggage: 'Abandoned Luggage: test observation to open it',
   }
   ask(game, 'Choose an action', [
     ...actions.filter(action => !investigator.performed.includes(action)).map(action => {
@@ -2205,7 +2273,7 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     case 'EndRound':
       game.queue = [{ tag: 'BeginActionPhase' }, ...(game.queue ?? [])]
-      if (investigator.status === 'Defeated' || investigator.status === 'Devoured') {
+      if (investigator.status === 'Defeated' || investigator.status === 'Devoured' || investigator.status === 'Retired') {
         game.queue.unshift({ tag: 'ReplaceInvestigator' })
       }
       break
@@ -2216,7 +2284,8 @@ function dispatch(game: AzathothGame, command: Command) {
       game.test = {
         investigator: investigator.id, kind: { tag: 'OtherTest' },
         skill: command.tag === 'Research' ? 'Observation' : 'Lore',
-        modifier: command.tag === 'PrepareElderSign' ? -2 : 0,
+        modifier: command.tag === 'PrepareElderSign' ? -2 : command.tag === 'Research' &&
+          investigator.assets.some(card => game.cards[card] === 'reporting-gig') ? 1 : 0,
         scenarioAction: command.tag === 'Ward' ? { kind: 'Ward', space: investigator.space! }
           : { kind: command.tag === 'Research' ? 'Research' : 'ElderSign' },
         step: 'DeterminePool', dice: [],
@@ -2225,6 +2294,18 @@ function dispatch(game: AzathothGame, command: Command) {
         choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
       ])
       break
+    case 'OpenLuggage': {
+      perform(investigator, command.tag)
+      const card = investigator.assets.find(id => game.cards[id] === 'abandoned-luggage')!
+      game.test = {
+        investigator: investigator.id, kind: { tag: 'OtherTest' }, skill: 'Observation', modifier: -1,
+        scenarioAction: { kind: 'OpenLuggage', card }, step: 'DeterminePool', dice: [],
+      }
+      ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
+        choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
+      ])
+      break
+    }
     case 'ResearchClues':
       investigator.clues -= command.contents
       game.sheetClues += command.contents
@@ -2564,6 +2645,21 @@ function dispatch(game: AzathothGame, command: Command) {
         choice('DieLabel', [index, die.value], { tag: 'RerollDie', contents: [command.contents, index] }),
       ))
       break
+    case 'HomunculusReroll': {
+      const [card, all] = command.contents
+      game.assets[card].usedInRound = game.round
+      if (all) {
+        game.test!.dice = game.test!.dice.map(() => rollDie(game))
+        askForRerolls(game, investigator)
+      } else ask(game, 'Choose a die to reroll', game.test!.dice.map((die, index) =>
+        choice('DieLabel', [index, die.value], { tag: 'HomunculusRerollDie', contents: index }),
+      ))
+      break
+    }
+    case 'HomunculusRerollDie':
+      game.test!.dice[command.contents] = rollDie(game)
+      askForRerolls(game, investigator)
+      break
     case 'RerollDie': {
       const [cost, index] = command.contents
       if (cost.kind === 'clue') investigator.clues--
@@ -2665,7 +2761,7 @@ export function azathothView(state: AzathothGame) {
     monster: state.monsterDeck ?? [], headline: state.coreDrawPiles?.headline ?? [], headlineDiscard: state.headlineDiscard ?? [],
     item: state.coreDrawPiles?.item ?? [], ally: state.coreDrawPiles?.ally ?? [], spell: state.coreDrawPiles?.spell ?? [],
     display: state.coreDrawPiles?.display ?? [], anomaly: state.scenarioAnomalies?.deck ?? [],
-    terror: [], special: [], starting: state.returnedAssets?.starting ?? [],
+    terror: [], special: state.specialDeck ?? [], starting: state.returnedAssets?.starting ?? [],
     conditions: state.returnedAssets?.conditions ?? [], archive: state.archivedCodexCards ?? [], investigation: [],
     setAside: state.scenarioAnomalies?.setAside ?? [], removed: [],
   }

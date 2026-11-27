@@ -25,7 +25,14 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["All locations and encounters outside the supported Northside 5 branches"]
+    "remaining": ["Neighborhood decks outside Northside", "Shared reactions, encounter acknowledgements, and Haskell reference traces"]
+  },
+  "backend/ah3e/library/AH3e/Content/SpecialBehaviors.hs": {
+    "ts": ["backend-node/src/azathoth.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Special cards outside the Northside encounters", "Reporting Gig test asset selection and shared reaction timing", "Haskell reference traces"]
   },
   "backend/ah3e/library/AH3e/Content/Scenarios.hs": {
     "ts": ["backend-node/src/catalog.ts"],

@@ -52,6 +52,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 27. Allocated and shuffled all eight Core Set street cards. Encounters select the printed branch by drawn card and street type. Added encounter movement that can ignore engagement, exhausted monster spawns, clue spawns, and capped money loss. Tests cover both Street 6 Residential outcomes, a saved movement choice, deck membership and rotation, and a street encounter through the table API. Shared rule parity and full Haskell traces remain pending.
 
+28. Assembled the eight-card Northside deck and dispatches all 24 location branches from the actual drawn card. Named gains transfer one copy from the special pile. Abandoned Luggage holds two facedown items until its action test succeeds, Wooden Homunculus offers a once-per-round attack reroll, and Reporting Gig adds a research die and rewards encounter clue gains. The retirement choice clears the investigator without adding doom and requests a replacement after Mythos. Tests cover luggage across save and restore and the retirement transition. Other neighborhood decks and generalized asset selection and reaction timing remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

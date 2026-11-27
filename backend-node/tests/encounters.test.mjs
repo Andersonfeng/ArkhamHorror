@@ -16,17 +16,19 @@ function choose(game, tag, contents) {
   assert.ok(answerAzathoth(game, 1, index))
 }
 
-function encounterAt(space, streetCode) {
+function encounterAt(space, code) {
   const game = newAzathothGame(1, '1')
   choose(game, 'SelectInvestigator', 'agnes-baker')
   choose(game, 'GainStartingPossession')
   for (let i = 0; i < 3; i++) choose(game, 'ClearActiveCard')
   game.monsters = {}
   game.investigators['agnes-baker'].space = space
-  if (streetCode) {
-    const card = game.encounterDecks.street.find(id => game.cards[id] === streetCode)
+  if (code) {
+    const deck = code.startsWith('street-') ? game.encounterDecks.street : game.scenarioEvents.neighborhoods.northside
+    const card = deck.find(id => game.cards[id] === code)
     assert.ok(card)
-    game.encounterDecks.street = [card, ...game.encounterDecks.street.filter(id => id !== card)]
+    deck.splice(deck.indexOf(card), 1)
+    deck.unshift(card)
   }
   choose(game, 'EndTurn')
   assert.equal(game.phase, 'EncounterPhase')
@@ -82,7 +84,7 @@ test('Street 6 success resumes a saved move and ignores engagement along the way
 })
 
 test('rolls the Northside 5 Train Station test and grants Blessed on success', () => {
-  const game = encounterAt('train-station')
+  const game = encounterAt('train-station', 'northside-05')
   assert.equal(game.cards[game.encounter.card], 'northside-05')
   choose(game, 'ResolveEncounter')
   assert.equal(game.test.skill, 'Will')
@@ -94,6 +96,52 @@ test('rolls the Northside 5 Train Station test and grants Blessed on success', (
   choose(game, 'ContinueEncounterTest')
   assert.equal(investigator.assets.some(id => game.cards[id] === 'blessed'), passed)
   assert.equal(game.phase, 'MythosPhase')
+})
+
+test('Northside luggage holds two facedown items and opens after a saved action test', () => {
+  let game = encounterAt('train-station', 'northside-01')
+  const [first, second] = game.coreDrawPiles.item
+  game.cup = ['BlankToken', 'BlankToken']
+  choose(game, 'ResolveEncounter')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  const luggage = game.investigators['agnes-baker'].assets.find(id => game.cards[id] === 'abandoned-luggage')
+  assert.ok(luggage)
+  for (const item of [first, second]) {
+    assert.equal(game.assets[item].attachedTo, luggage)
+    assert.equal(game.assets[item].flipped, true)
+    assert.ok(!game.investigators['agnes-baker'].assets.includes(item))
+  }
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'OpenLuggage')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.ok(game.specialDeck.includes(luggage))
+  assert.equal(game.assets[luggage], undefined)
+  for (const item of [first, second]) {
+    assert.equal(game.assets[item].flipped, false)
+    assert.equal(game.assets[item].attachedTo, undefined)
+    assert.ok(game.investigators['agnes-baker'].assets.includes(item))
+  }
+})
+
+test('Northside retirement requests a replacement after Mythos without adding doom', () => {
+  const game = encounterAt('train-station', 'northside-07')
+  const doom = game.sheetDoom
+  game.cup = ['BlankToken', 'BlankToken']
+  choose(game, 'ResolveEncounter')
+  choose(game, 'ChooseEncounterEffect', 'Retire your investigator')
+  assert.equal(game.investigators['agnes-baker'].status, 'Retired')
+  assert.equal(game.sheetDoom, doom)
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'SelectInvestigator', 'daniela-reyes')
 })
 
 test('reaches a real street encounter from a new table without replacing the board or monsters', () => {

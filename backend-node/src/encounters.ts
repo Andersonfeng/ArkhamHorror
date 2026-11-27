@@ -1,5 +1,11 @@
 export type Skill = 'Lore' | 'Influence' | 'Observation' | 'Strength' | 'Will'
 export type EncounterCost = { kind: 'money' | 'remnants' | 'clues'; amount: number } | { kind: 'delay' } | { kind: 'dark-pact' }
+export const northsideSpecials = {
+  'wooden-homunculus': 'Wooden Homunculus',
+  'abandoned-luggage': 'Abandoned Luggage',
+  'reporting-gig': 'Reporting Gig',
+} as const
+export type NorthsideSpecial = keyof typeof northsideSpecials
 
 export type EncounterEffect =
   | { kind: 'recover'; harm: 'damage' | 'horror'; amount: number; selfOnly?: boolean }
@@ -22,6 +28,8 @@ export type EncounterEffect =
   | { kind: 'doom-here'; amount: number }
   | { kind: 'remove-doom'; scope: 'here' | 'nearby' | 'other'; amount: number }
   | { kind: 'become-delayed' }
+  | { kind: 'gain-special'; code: NorthsideSpecial }
+  | { kind: 'retire' }
   | { kind: 'spawn-monster'; at: 'here' | 'unstable'; exhausted?: boolean }
   | { kind: 'spawn-clue' }
   | { kind: 'move-up-to'; steps: number; ignoringMonsters?: boolean }
@@ -239,9 +247,64 @@ export const streetEncounterRules = {
   },
 } satisfies Record<string, Record<'Residential' | 'Scenic' | 'Bridge', EncounterEffect[]>>
 
-export const encounterRules = {
+const special = (code: NorthsideSpecial): EncounterEffect => ({ kind: 'gain-special', code })
+const testOrPay = (skill: Skill, label: string, cost: EncounterCost, ...effects: EncounterEffect[]): EncounterEffect => ({
+  kind: 'choose',
+  options: [{ label: 'Test ' + skill.toLowerCase(), effects: [pass(skill, ...effects)] }, { label, cost, effects }],
+})
+const remnantOrTest = (skill: Skill, amount: number) =>
+  testOrPay(skill, 'Spend one remnant', remnant, gain('money', amount))
+const blessed: EncounterEffect = { kind: 'blessed' }
+
+export const northsideEncounterRules = {
+  'northside-01': {
+    'arkham-advertiser': [{ kind: 'choose', options: [
+      { label: 'Spend one clue', cost: { kind: 'clues', amount: 1 }, effects: [threeDollars] },
+      { label: 'Spend one remnant', cost: remnant, effects: [threeDollars] },
+      { label: 'Decline', effects: [] },
+    ] }],
+    'curiositie-shoppe': [testOrPay('Lore', 'Spend $3', money(3), special('wooden-homunculus'))],
+    'train-station': [pass('Influence', special('abandoned-luggage'))],
+  },
+  'northside-02': {
+    'arkham-advertiser': [remnantOrTest('Observation', 3)],
+    'curiositie-shoppe': [buy('Curio')],
+    'train-station': [{ kind: 'test', skill: 'Will', onPass: [ally], onFail: [{ kind: 'harm', damage: 2, horror: 0 }] }],
+  },
+  'northside-03': {
+    'arkham-advertiser': [special('reporting-gig')],
+    'curiositie-shoppe': [mayPay(money(3), blessed)],
+    'train-station': [mayPay(delay, ally)],
+  },
+  'northside-04': {
+    'arkham-advertiser': [gain('money', 2), remnantOrTest('Influence', 2)],
+    'curiositie-shoppe': [buy('Curio')],
+    'train-station': [{ kind: 'choose', options: [
+      { label: 'Buy one common item', effects: [buy('Common', 1)] },
+      { label: 'Test will', effects: [pass('Will', common)] },
+    ] }],
+  },
   'northside-05': {
-    'train-station': [{ kind: 'test', skill: 'Will', reward: 'blessed' }],
-    'arkham-advertiser': [{ kind: 'trade-remnant' }],
+    'train-station': [pass('Will', blessed)],
+    'arkham-advertiser': [mayPay(remnant, threeDollars)],
+    'curiositie-shoppe': [buy('Curio'), pass('Lore', spell)],
+  },
+  'northside-06': {
+    'arkham-advertiser': [mayPay(remnant, blessed)],
+    'curiositie-shoppe': [buy('Curio', 1, undefined, true)],
+    'train-station': [pass('Influence', ally)],
+  },
+  'northside-07': {
+    'arkham-advertiser': [{ kind: 'spawn-clue' }, remnantOrTest('Influence', 3)],
+    'curiositie-shoppe': [{ kind: 'test', skill: 'Will', onPass: [curio], onFail: [{ kind: 'harm', damage: 0, horror: 1 }] }],
+    'train-station': [{ kind: 'choose', options: [
+      { label: 'Retire your investigator', effects: [{ kind: 'retire' }] },
+      { label: "Don't retire", effects: [ally] },
+    ] }],
+  },
+  'northside-08': {
+    'arkham-advertiser': [remnantOrTest('Lore', 3)],
+    'curiositie-shoppe': [buy('Curio')],
+    'train-station': [pass('Influence', common)],
   },
 } satisfies Record<string, Record<string, EncounterEffect[]>>

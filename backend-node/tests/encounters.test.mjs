@@ -115,6 +115,23 @@ test('First Aid Kit is an action and can recover a damaged ally', () => {
   assert.equal(investigator.actionsTaken, 1)
 })
 
+test('Minh can use a neighborhood reroll and research one clue after encounter horror', () => {
+  let game = eventEncounter('aoa-event-14', 'unvisited-isle', 'minh-thi-phan')
+  game.investigators['minh-thi-phan'].clues = 1
+  game.board.neighborhoods['merchant-district'].clues = 1
+  choose(game, 'RollEncounterTest')
+  choose(game, 'UseAllAroundYou')
+  choose(game, 'FinishSpecialReroll')
+  game.test.dice.forEach(die => { die.value = 1 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'KingInYellowResearch')
+  assert.equal(game.sheetClues, 1)
+  assert.equal(game.investigators['minh-thi-phan'].clues, 0)
+  assert.equal(game.phase, 'MythosPhase')
+})
+
 test('an old replacement pause can continue with Tommy and the correct starting loadout', () => {
   let game = newAzathothGame(1, '1')
   for (let step = 0; step < 200 && game.status === 'InProgress'; step++) {

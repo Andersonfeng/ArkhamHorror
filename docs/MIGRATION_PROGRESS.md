@@ -74,6 +74,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 38. Added the First Aid Kit and Grimms' Fairy Tales component actions, including selecting an injured investigator or ally in solo play and using one action. The TypeScript tests cover healing an ally through the regular action menu.
 
+39. Added Minh Thi Phan to solo setup and replacement. All Around You offers a neighborhood-clue-based reroll once per round, Analytical Mind adds eligible dice at the focus limit, and Synergy increases that limit. King in Yellow can research one clue after horror without using an action and resumes the original harm continuation. The regression test exercises the reaction across a saved choice. Allied use of All Around You and Synergy remains part of multiplayer work.
+
 ## Next dependency chain
 
 Extend the Core Set investigator roster, including starting possessions and investigator reactions, so the round-end replacement path can run to the actual no-investigators-remain outcome. Add seeded win traces and compare setup and runtime traces with `AH3e.Engine.Setup` and `AH3e.Engine.Run` before treating the scenario as equivalent.

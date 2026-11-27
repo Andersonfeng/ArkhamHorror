@@ -27,6 +27,7 @@ const starting = {
   'jenny-barnes': ['search-for-izzie', 'dressed-to-the-nines', 'jennys-twin-45s'],
   'michael-mcglen': ['chicago-typewriter', 'obannion-member', 'ol-boiler'],
   'rex-murphy': ['search-for-the-truth', 'it-all-comes-together', 'overcome-all-odds'],
+  'minh-thi-phan': ['king-in-yellow', 'analytical-mind', 'synergy'],
 } as const
 
 const cards = {
@@ -49,6 +50,9 @@ const cards = {
   'the-tower': ['The Tower', 'starting/the-tower'],
   'it-all-comes-together': ['It All Comes Together', 'starting/it-all-comes-together'],
   'overcome-all-odds': ['Overcome All Odds', 'starting/overcome-all-odds'],
+  'king-in-yellow': ['King in Yellow', 'starting/king-in-yellow'],
+  'analytical-mind': ['Analytical Mind', 'starting/analytical-mind'],
+  synergy: ['Synergy', 'starting/synergy'],
   'archive-2': ['Anomalies', 'archive/002'],
   'archive-3': ['Déjà Vu', 'archive/003'],
   'archive-4': ['Profane Ritual', 'archive/004'],
@@ -86,7 +90,7 @@ interface MoveState {
   ignoringMonsters: boolean
 }
 type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' } | { kind: 'free'; card: number }
-type SpecialRerollSource = 'daniel-chesterfield' | 'ace-of-rods' | 'dressed-to-the-nines' | 'search-for-izzie'
+type SpecialRerollSource = 'daniel-chesterfield' | 'ace-of-rods' | 'dressed-to-the-nines' | 'search-for-izzie' | 'all-around-you'
 type HarmStat = 'damage' | 'horror'
 type ReckoningSource = { tag: 'SourceScenario' } | { tag: 'SourceHeadline' | 'SourceCard'; contents: number }
 const mythosLabels: Record<string, string> = {
@@ -177,6 +181,9 @@ type Command =
   | { tag: 'GainRexFocus'; contents: Skill }
   | { tag: 'ToggleTestAsset'; contents: number }
   | { tag: 'RecoverWithItem'; contents: [HarmStat, number | null] }
+  | { tag: 'UseAllAroundYou'; contents: number }
+  | { tag: 'KingInYellowResearch'; contents: number }
+  | { tag: 'ContinueAfterHarm'; contents: HarmPlan }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
   | { tag: 'FlipDejaVu' | 'FinishDejaVu' }
@@ -204,6 +211,7 @@ interface Investigator {
   actionsTaken: number
   bonusActions?: number
   performed: Action[]
+  lastAllAroundYouRound?: number
 }
 
 export interface AzathothGame {
@@ -827,6 +835,21 @@ function continueHarm(game: AzathothGame, investigator: Investigator, plan: Harm
     investigator.horror = Math.max(0, investigator.horror - 1)
   }
   if (plan.defeatMonster !== undefined) discardMonster(game, plan.defeatMonster)
+  const king = investigator.assets.find(card =>
+    game.cards[card] === 'king-in-yellow' && game.assets[card].usedInRound !== game.round,
+  )
+  if (plan.horror > 0 && investigator.clues > 0 && king !== undefined) {
+    const after: Command = { tag: 'ContinueAfterHarm', contents: plan }
+    ask(game, 'King in Yellow: research one clue?', [
+      choice('DoneLabel', 'Skip', after),
+      choice('TextLabel', 'Research one clue', { tag: 'KingInYellowResearch', contents: king }, after),
+    ])
+    return
+  }
+  finishHarm(game, investigator, plan)
+}
+
+function finishHarm(game: AzathothGame, investigator: Investigator, plan: HarmPlan) {
   if (plan.resume === 'monster-attacks') {
     if (plan.damage > 0 && plan.attackingMonster !== undefined &&
       queueHandcuffs(game, investigator, [plan.attackingMonster], { tag: 'ContinueMonsterAttacks' })) return
@@ -1602,7 +1625,7 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
         investigator: investigator.id, kind: { tag: game.headline ? 'OtherTest' : 'EncounterTest' },
         skill: effect.skill, modifier: deputy ? (effect.modifier ?? 0) + 1 : effect.modifier, step: 'DeterminePool', dice: [],
       }
-      const pool = testPool(investigator, game.test)
+      const pool = testPool(game, investigator, game.test)
       ask(game, 'Roll ' + pool + ' dice', [choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' })])
       break
     }
@@ -1635,7 +1658,8 @@ function matchesAssetType(game: AzathothGame, card: number, type: 'item' | 'spel
   return type === 'spell' ? code === 'storm-of-spirits'
     : ['gabriel', 'wrench', 'ace-of-swords', 'heirloom-of-hyperborea', 'wooden-homunculus',
       'abandoned-luggage', 'contraband-whiskey', 'service-piece', 'ace-of-rods', 'the-moon',
-      'becky', 'handcuffs', 'motorcycle', 'jennys-twin-45s', 'chicago-typewriter', 'ol-boiler'].includes(code)
+      'becky', 'handcuffs', 'motorcycle', 'jennys-twin-45s', 'chicago-typewriter', 'ol-boiler',
+      'king-in-yellow', 'the-tower'].includes(code)
 }
 
 function headlineDiscardCandidates(
@@ -1881,8 +1905,22 @@ function rollDie(game: AzathothGame) {
   return { value: roll.value }
 }
 
-function testPool(investigator: Investigator, effect: { skill: Skill; modifier?: number; assetDice?: number }) {
-  return Math.max(1, investigatorDefs[investigator.id].skills[effect.skill] + (effect.modifier ?? 0) + (effect.assetDice ?? 0))
+function focusLimit(game: AzathothGame, investigator: Investigator) {
+  const printed = investigatorDefs[investigator.id].focusLimit
+  return printed === null ? null : printed +
+    investigator.assets.filter(card => ['deputy-of-arkham', 'the-moon', 'synergy'].includes(game.cards[card])).length
+}
+
+function focusCount(investigator: Investigator) {
+  return Object.values(investigator.focus).reduce((total, held) => total + held, 0)
+}
+
+function testPool(game: AzathothGame, investigator: Investigator, effect: { skill: Skill; modifier?: number; assetDice?: number }) {
+  const limit = focusLimit(game, investigator)
+  const analyticalMind = (effect.skill === 'Will' || effect.skill === 'Observation') &&
+    limit !== null && focusCount(investigator) >= limit && investigator.assets.some(card => game.cards[card] === 'analytical-mind')
+  return Math.max(1, investigatorDefs[investigator.id].skills[effect.skill] +
+    (effect.modifier ?? 0) + (effect.assetDice ?? 0) + Number(analyticalMind))
 }
 
 const strengthWeapons: Partial<Record<CardCode, [dice: number, hands: number]>> = {
@@ -1910,7 +1948,7 @@ function promptTestEquipment(game: AzathothGame, investigator: Investigator) {
   const chosen = eligible.filter(asset => test.chosenAssets!.includes(asset.card))
   const hands = chosen.reduce((sum, asset) => sum + asset.hands, 0)
   test.assetDice = chosen.reduce((sum, asset) => sum + asset.dice, 0)
-  ask(game, 'Roll ' + testPool(investigator, test) + ' dice', [
+  ask(game, 'Roll ' + testPool(game, investigator, test) + ' dice', [
     choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
     ...eligible.filter(asset => test.chosenAssets!.includes(asset.card) || hands + asset.hands <= 2)
       .map(asset => choice('CardLabel', asset.card, { tag: 'ToggleTestAsset', contents: asset.card })),
@@ -1920,7 +1958,7 @@ function promptTestEquipment(game: AzathothGame, investigator: Investigator) {
 function rollEncounterTest(game: AzathothGame, investigator: Investigator) {
   const test = game.test
   if (!test) throw new Error('Missing test')
-  test.dice = Array.from({ length: testPool(investigator, test) }, () => rollTestDie(game, investigator))
+  test.dice = Array.from({ length: testPool(game, investigator, test) }, () => rollTestDie(game, investigator))
   test.step = 'ManipulateDice'
   askForRerolls(game, investigator)
 }
@@ -1939,6 +1977,13 @@ function askForRerolls(game: AzathothGame, investigator: Investigator) {
     choices.push(choice('TextLabel', 'Stray Cat: discard to add two successes', { tag: 'UseStrayCat', contents: cat }))
   }
   if (game.test?.dice.length) {
+    const hood = game.board.spaces[investigator.space ?? '']?.neighborhood
+    const localClues = hood ? game.board.neighborhoods[hood].clues : 0
+    if (investigator.id === 'minh-thi-phan' && investigator.lastAllAroundYouRound !== game.round && localClues > 0) {
+      const amount = Math.min(localClues, game.test.dice.length)
+      choices.push(choice('TextLabel', 'All Around You: reroll up to ' + amount + ' dice',
+        { tag: 'UseAllAroundYou', contents: amount }))
+    }
     const izzie = investigator.assets.find(card =>
       game.cards[card] === 'search-for-izzie' && game.assets[card].usedInRound !== game.round,
     )
@@ -2670,17 +2715,24 @@ function dispatch(game: AzathothGame, command: Command) {
         investigator: investigator.id, kind: { tag: 'OtherTest' }, skill: 'Observation', modifier: -1,
         scenarioAction: { kind: 'OpenLuggage', card }, step: 'DeterminePool', dice: [],
       }
-      ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
+      ask(game, 'Roll ' + testPool(game, investigator, game.test) + ' dice', [
         choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
       ])
       break
     }
     case 'ResearchClues':
-      investigator.clues -= command.contents
-      game.sheetClues += command.contents
-      if (command.contents > 0) game.log.push('@' + investigator.id + ' researches ' + command.contents + ' clues')
+    case 'KingInYellowResearch': {
+      const amount = command.tag === 'ResearchClues' ? command.contents : 1
+      if (command.tag === 'KingInYellowResearch') game.assets[command.contents].usedInRound = game.round
+      investigator.clues -= amount
+      game.sheetClues += amount
+      if (amount > 0) game.log.push('@' + investigator.id + ' researches ' + amount + ' clues')
       addProfaneRitualIfReady(game)
-      actionTurn(game, investigator)
+      if (command.tag === 'ResearchClues') actionTurn(game, investigator)
+      break
+    }
+    case 'ContinueAfterHarm':
+      finishHarm(game, investigator, command.contents)
       break
     case 'FlipDejaVu': {
       const entry = game.codex.find(card => card.number === 3 && !card.flipped)
@@ -2960,7 +3012,7 @@ function dispatch(game: AzathothGame, command: Command) {
         scenarioAction: { kind: command.tag === 'TestGravedigger' ? 'Gravedigger' : 'ServerAtVelmas' },
         step: 'DeterminePool', dice: [],
       }
-      ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
+      ask(game, 'Roll ' + testPool(game, investigator, game.test) + ' dice', [
         choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
       ])
       break
@@ -2971,7 +3023,7 @@ function dispatch(game: AzathothGame, command: Command) {
         skill: command.contents === 'performer' ? 'Influence' : 'Strength',
         scenarioAction: { kind: 'MerchantTalent', code: command.contents }, step: 'DeterminePool', dice: [],
       }
-      ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
+      ask(game, 'Roll ' + testPool(game, investigator, game.test) + ' dice', [
         choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
       ])
       break
@@ -2997,12 +3049,10 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     case 'FocusSkill': {
       const focused = Object.keys(investigator.focus) as Skill[]
-      const assetBonus = investigator.assets.filter(card => ['deputy-of-arkham', 'the-moon'].includes(game.cards[card])).length
       const effect = game.encounterEffects?.[0]
-      const limit = investigatorDefs[investigator.id].focusLimit
-      const count = Object.values(investigator.focus).reduce((total, held) => total + held, 0)
+      const limit = focusLimit(game, investigator)
       if (!(effect?.kind === 'focus' && effect.exceed) &&
-        limit !== null && count >= limit + assetBonus) {
+        limit !== null && focusCount(investigator) >= limit) {
         ask(game, 'Choose a focus token to replace', focused.map(skill =>
           choice('SkillLabel', skill, { tag: 'DropFocus', contents: [skill, command.contents] }),
         ))
@@ -3201,6 +3251,10 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'UseDanielChesterfield':
       game.assets[command.contents].usedInRound = game.round
       promptSpecialReroll(game, investigator, 'daniel-chesterfield', game.test!.dice.length)
+      break
+    case 'UseAllAroundYou':
+      investigator.lastAllAroundYouRound = game.round
+      promptSpecialReroll(game, investigator, 'all-around-you', command.contents)
       break
     case 'UseSearchForIzzie':
       game.assets[command.contents].usedInRound = game.round

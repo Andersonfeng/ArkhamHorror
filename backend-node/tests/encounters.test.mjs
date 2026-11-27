@@ -583,6 +583,80 @@ test('research persists the transfer choice and adds the Profane Ritual markers 
   assert.deepEqual(locations.map(id => restored.board.spaces[id].markers), layout.cards.map(color => [{ color, faceUp: false }]))
 })
 
+function addCodexFixture(game, number, flipped, tokens = {}) {
+  const card = game.nextCardId++
+  game.cards[card] = 'archive-' + number
+  game.codex.push({ number, card, flipped, tokens })
+}
+
+test('revealing the blue ritual marker spawns cultists from the bottom and cleans up after both discoveries', () => {
+  let expected
+  const { game } = actionFixture([], state => {
+    addCodexFixture(state, 4, true, { red: 1 })
+    state.board.spaces['train-station'].markers = [{ color: 'blue', faceUp: false }]
+    state.board.spaces['black-cave'].markers = [{ color: 'white', faceUp: false }]
+    state.board.spaces['velmas-diner'].markers = [{ color: 'red', faceUp: true }]
+    const [priest, stalker, servant, watcher] = ['high-priest', 'hooded-stalker', 'abyssal-servant', 'eyeless-watcher']
+      .map(code => state.monsterDeck.find(id => state.cards[id] === code))
+    state.monsterDeck = [watcher, priest, servant, stalker]
+    expected = { priest, stalker, servant, watcher }
+  })
+  choose(game, 'RevealRitualMarker')
+  assert.ok(game.codex.some(card => card.number === 6 && !card.flipped))
+  assert.ok(!game.codex.some(card => card.number === 4))
+  assert.deepEqual(game.monsterDeck, [expected.servant, expected.watcher])
+  for (const card of [expected.priest, expected.stalker]) {
+    assert.equal(game.monsters[card].space, 'train-station')
+    assert.equal(game.monsters[card].state.tag, 'Engaged')
+  }
+  assert.deepEqual(game.board.spaces['black-cave'].markers, [])
+  assert.deepEqual(game.board.spaces['train-station'].markers, [{ color: 'blue', faceUp: true }])
+  assert.deepEqual(game.board.spaces['velmas-diner'].markers, [{ color: 'red', faceUp: true }])
+})
+
+test('the red barrier expels the investigator and prevents moving back in', () => {
+  const { game } = actionFixture([], state => {
+    addCodexFixture(state, 4, true)
+    state.board.spaces['train-station'].markers = [{ color: 'red', faceUp: false }]
+  })
+  choose(game, 'RevealRitualMarker')
+  assert.ok(game.codex.some(card => card.number === 7 && !card.flipped))
+  const restored = JSON.parse(JSON.stringify(game))
+  choose(restored, 'LeaveEpicenter')
+  assert.notEqual(restored.investigators['agnes-baker'].space, 'train-station')
+  choose(restored, 'Move')
+  assert.ok(!restored.questions[1].choices.some(option => option.label.contents === 'train-station'))
+})
+
+test('stopping the ritual flips the barrier and the ensuing protective ward wins the game', () => {
+  const { game } = actionFixture([], state => {
+    addCodexFixture(state, 6, false)
+    addCodexFixture(state, 7, false)
+    state.monsters = {}
+    state.sheetClues = 8
+    const space = 'train-station'
+    const epicenter = Object.keys(state.board.borders[space])[0]
+    state.board.spaces[space].markers = [{ color: 'blue', faceUp: true }]
+    state.board.spaces[epicenter].markers = [{ color: 'red', faceUp: true }]
+  })
+  choose(game, 'StopRitual')
+  assert.equal(game.sheetClues, 3)
+  assert.equal(game.board.spaces['train-station'].markers.length, 0)
+  assert.ok(game.codex.some(card => card.number === 7 && card.flipped))
+  // Evading every engaged monster can leave three actions in the same turn.
+  game.investigators['agnes-baker'].bonusActions = 1
+  choose(game, 'Move')
+  const epicenter = Object.keys(game.board.borders['train-station'])[0]
+  choose(game, 'MoveInvestigator', epicenter)
+  choose(game, 'FinishMove')
+  choose(game, 'ErectProtectiveWard')
+  assert.equal(azathothView(game).game.status, 'Won')
+  assert.equal(game.sheetClues, 0)
+  assert.ok(game.codex.some(card => card.number === 5 && card.flipped))
+  assert.deepEqual(game.questions, {})
+  assert.deepEqual(game.queue, [])
+})
+
 test('two acknowledged blank draws return the empty cup’s tokens and start a new round', () => {
   let game = startMythos('BlankToken')
   const investigator = game.investigators['agnes-baker']

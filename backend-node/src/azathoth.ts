@@ -30,6 +30,9 @@ const cards = {
   'archive-2': ['Anomalies', 'archive/002'],
   'archive-3': ['Déjà Vu', 'archive/003'],
   'archive-4': ['Profane Ritual', 'archive/004'],
+  'archive-5': ['Time Unstuck', 'archive/005'],
+  'archive-6': ['Ritual Site', 'archive/006'],
+  'archive-7': ['A Strange Barrier', 'archive/007'],
   'street-05': ['Street 5/8', null],
   'northside-05': ['Northside 5/8', null],
   blessed: ['Blessed / Cursed', 'conditions/blessed'],
@@ -42,6 +45,7 @@ const anomalyCodes = Array.from({ length: 12 }, (_, index): AnomalyCode =>
 type InvestigatorId = keyof typeof starting
 const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
 type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack' | 'Evade' | 'Ward' | 'Research'
+  | 'RevealRitualMarker' | 'StopRitual' | 'ErectProtectiveWard'
 interface MoveState {
   investigator: InvestigatorId
   remaining: number
@@ -115,6 +119,8 @@ type Command =
   | { tag: 'EvadeMonster'; contents: [number, number] }
   | { tag: 'ServantDrag'; contents: [number, string] }
   | { tag: 'ResearchClues'; contents: number }
+  | { tag: 'LeaveEpicenter'; contents: string }
+  | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -140,7 +146,7 @@ interface Investigator {
 
 export interface AzathothGame {
   scenario: typeof azathothCode
-  status: 'InProgress' | 'Preview complete'
+  status: 'InProgress' | 'Preview complete' | 'Won'
   phase: 'SetupPhase' | 'ActionPhase' | 'MonsterPhase' | 'EncounterPhase' | 'MythosPhase'
   round: number
   seed?: string
@@ -176,6 +182,7 @@ export interface AzathothGame {
   log: string[]
   sheetClues: number
   sheetDoom: number
+  dejaVuObjectiveResolved?: boolean
   sheetMarkers: number
   moving: number
   bonusFocus: boolean
@@ -1210,8 +1217,7 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
             monster.state = { tag: 'Ready' }
           }
         }
-        investigator.space = space
-        for (const monster of Object.values(game.monsters)) engageOnArrival(game, investigator, monster.card)
+        if (!isBlockedEpicenter(game, space)) enterSpace(game, investigator, space)
       }
       advanceEncounter(game, investigator)
       break
@@ -1742,7 +1748,7 @@ function servantDrag(game: AzathothGame, investigator: Investigator, card: numbe
     if (monster.card !== card) monster.state = { tag: 'Ready' }
   }
   if (space !== undefined) {
-    enterSpace(game, investigator, space)
+    if (!isBlockedEpicenter(game, space)) enterSpace(game, investigator, space)
     moveMonster(game, investigator, card, space)
   }
   actionTurn(game, investigator)
@@ -1794,10 +1800,25 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
   if (skills.some(skill => !investigator.focus[skill])) actions.push('Focus')
   if (Object.values(game.monsters).some(monster => monster.space === investigator.space)) actions.push('Attack')
   if (engagedMonsters(game, investigator).length) actions.push('Evade')
+  const space = game.board.spaces[investigator.space ?? '']
+  if (!restricted && space) {
+    if (game.codex.some(card => card.number === 4 && card.flipped) && space.markers.some(marker => !marker.faceUp)) {
+      actions.push('RevealRitualMarker')
+    }
+    if (game.codex.some(card => card.number === 6 && !card.flipped) &&
+      space.markers.some(marker => marker.color === 'blue') && game.sheetClues >= 5) actions.push('StopRitual')
+    if (game.codex.some(card => card.number === 7 && card.flipped) &&
+      space.markers.some(marker => marker.color === 'red') && game.sheetClues >= 3) actions.push('ErectProtectiveWard')
+  }
+  const componentLabels: Partial<Record<Action, string>> = {
+    RevealRitualMarker: 'Profane Ritual', StopRitual: 'Stop the ritual',
+    ErectProtectiveWard: 'Erect a protective ward over Arkham',
+  }
   ask(game, 'Choose an action', [
-    ...actions.filter(action => !investigator.performed.includes(action)).map(action =>
-      choice('ActionLabel', action + 'Action', { tag: action }),
-    ),
+    ...actions.filter(action => !investigator.performed.includes(action)).map(action => {
+      const label = componentLabels[action]
+      return label ? choice('TextLabel', label, { tag: action }) : choice('ActionLabel', action + 'Action', { tag: action })
+    }),
     endTurn,
   ])
 }
@@ -1812,6 +1833,7 @@ function focusQuestion(game: AzathothGame, investigator: Investigator) {
 
 function moveQuestion(game: AzathothGame, investigator: Investigator) {
   const adjacent = Object.keys(game.board.borders[investigator.space ?? ''] ?? {})
+    .filter(space => !isBlockedEpicenter(game, space))
   const state: MoveState = {
     investigator: investigator.id, remaining: game.moving - 1, paidSteps: 0, maxPaidSteps: 0,
     voluntary: true, ignoringMonsters: false,
@@ -1832,6 +1854,58 @@ function enterSpace(game: AzathothGame, investigator: Investigator, space: strin
     if (engageOnArrival(game, investigator, monster.card)) stopped = true
   }
   return stopped
+}
+
+function isBlockedEpicenter(game: AzathothGame, space: string) {
+  return game.codex.some(card => card.number === 7 && !card.flipped) &&
+    game.board.spaces[space]?.markers.some(marker => marker.color === 'red')
+}
+
+function revealRitualMarker(game: AzathothGame, investigator: Investigator) {
+  const space = game.board.spaces[investigator.space!]
+  const index = space.markers.findIndex(marker => !marker.faceUp)
+  const marker = space.markers[index]
+  const ritual = game.codex.find(card => card.number === 4)!
+  game.log.push('Revealed a ' + marker.color + ' marker')
+  if (marker.color === 'white') {
+    space.markers.splice(index, 1)
+    actionTurn(game, investigator)
+    return
+  }
+  marker.faceUp = true
+  ritual.tokens[marker.color] = 1
+  const continuation: Command[] = [{ tag: 'ContinueActionTurn' }]
+  if (ritual.tokens.blue && ritual.tokens.red) {
+    for (const location of Object.values(game.board.spaces)) {
+      location.markers = location.markers.filter(marker => marker.color === 'blue' || marker.color === 'red')
+    }
+    continuation.unshift({ tag: 'RemoveProfaneRitual' })
+  }
+  game.queue = [...continuation, ...(game.queue ?? [])]
+  if (marker.color === 'blue') {
+    game.codex.push({ number: 6, card: addCard(game, 'archive-6'), flipped: false, tokens: {} })
+    const deck = game.monsterDeck ?? []
+    const found: number[] = []
+    const skipped: number[] = []
+    while (deck.length && found.length < 2) {
+      const card = deck.pop()!
+      if (monsterDefinition(game.cards[card]).cultist) found.push(card)
+      else skipped.unshift(card)
+    }
+    const shuffled = shuffleCards(game.seed!, skipped)
+    game.seed = shuffled.seed
+    game.monsterDeck = [...shuffled.cards, ...deck]
+    game.queue.unshift(...found.map<Command>(card => ({ tag: 'PlaceMonster', contents: [card, space.id] })))
+  } else if (marker.color === 'red') {
+    const destroyed = game.codex.some(card => card.number === 6 && card.flipped)
+    game.codex.push({ number: 7, card: addCard(game, 'archive-7'), flipped: destroyed, tokens: {} })
+    const destinations = Object.keys(game.board.borders[space.id] ?? {}).filter(id => !isBlockedEpicenter(game, id))
+    if (!destroyed && destinations.length) {
+      ask(game, 'Move one space away from the epicenter', destinations.map(id =>
+        choice('SpaceLabel', id, { tag: 'LeaveEpicenter', contents: id }),
+      ))
+    }
+  }
 }
 
 function perform(investigator: Investigator, action: Action) {
@@ -2008,8 +2082,9 @@ function dispatch(game: AzathothGame, command: Command) {
       investigator.clues -= command.contents
       game.sheetClues += command.contents
       if (command.contents > 0) game.log.push('@' + investigator.id + ' researches ' + command.contents + ' clues')
-      if (game.sheetClues >= 3 && game.codex.some(card => card.number === 3 && !card.flipped) &&
+      if (game.sheetClues >= 3 && !game.dejaVuObjectiveResolved && game.codex.some(card => card.number === 3 && !card.flipped) &&
         !game.codex.some(card => card.number === 4)) {
+        game.dejaVuObjectiveResolved = true
         const locations = ['arkham-advertiser', 'black-cave', 'independence-square', 'unvisited-isle', 'velmas-diner']
         const { cards: colors, seed } = shuffleCards(game.seed!, ['blue', 'red', 'white', 'white', 'white'])
         game.seed = seed
@@ -2021,6 +2096,43 @@ function dispatch(game: AzathothGame, command: Command) {
       }
       actionTurn(game, investigator)
       break
+    case 'RevealRitualMarker':
+      perform(investigator, command.tag)
+      revealRitualMarker(game, investigator)
+      break
+    case 'LeaveEpicenter':
+      enterSpace(game, investigator, command.contents)
+      break
+    case 'RemoveProfaneRitual':
+      if (game.codex.some(card => card.number === 3)) game.dejaVuObjectiveResolved = true
+      game.codex = game.codex.filter(card => card.number !== 4)
+      break
+    case 'ContinueActionTurn':
+      actionTurn(game, investigator)
+      break
+    case 'StopRitual': {
+      perform(investigator, command.tag)
+      game.sheetClues -= 5
+      const space = game.board.spaces[investigator.space!]
+      space.markers = space.markers.filter(marker => marker.color !== 'blue')
+      game.codex.find(card => card.number === 6)!.flipped = true
+      const barrier = game.codex.find(card => card.number === 7)
+      if (barrier) barrier.flipped = true
+      game.log.push('The barrier is destroyed')
+      actionTurn(game, investigator)
+      break
+    }
+    case 'ErectProtectiveWard': {
+      perform(investigator, command.tag)
+      game.sheetClues -= 3
+      const time = game.codex.find(card => card.number === 5)
+      if (time) time.flipped = true
+      else game.codex.push({ number: 5, card: addCard(game, 'archive-5'), flipped: true, tokens: {} })
+      game.status = 'Won'
+      game.queue = []
+      game.log.push('Time Unstuck: Investigators win the game!', 'The investigators win')
+      break
+    }
     case 'Attack': {
       perform(investigator, 'Attack')
       const targets = Object.values(game.monsters).filter(monster => monster.space === investigator.space)

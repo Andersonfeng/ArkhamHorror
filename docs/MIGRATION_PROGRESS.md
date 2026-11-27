@@ -42,6 +42,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 22. Added solo Ward and Research actions to the shared test flow. Ward caps doom removal at the tested space, awards a remnant for removing at least two doom and clears an anomaly when its neighborhood has zero doom. Research persists the transfer amount choice and triggers the first Déjà Vu objective at three sheet clues. The objective adds and flips Profane Ritual after assigning five seeded face-down markers to their printed spaces. Marker reveal, later codex effects and generalized reaction windows remain pending.
 
+23. Connected Profane Ritual's marker action to live solo turns. White is discarded, blue opens the ritual site and spawns up to two cultists from the bottom of the monster deck, and red installs the epicenter barrier and asks the investigator to leave. Both discoveries remove the remaining white markers and return Profane Ritual to the archive. Stopping the ritual spends five sheet clues and unlocks the epicenter. The protective ward spends three more clues and records a victory. Tests cover spawn order and deck contents, persistence through displacement, and the victory state. The doom thresholds, future branch, and defeat outcomes remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

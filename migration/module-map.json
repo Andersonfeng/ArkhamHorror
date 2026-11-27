@@ -11,7 +11,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Profane Ritual reveal and cleanup", "Déjà Vu doom flip and Time Unstuck", "Ritual site, epicenter, future, and endings", "Shared state triggers and Haskell parity"]
+    "remaining": ["Déjà Vu doom flip and Time Unstuck thresholds", "Azathoth Awakens, the future, and remaining endings", "Shared state triggers, multiplayer displacement, and Haskell parity"]
   },
   "backend/ah3e/library/AH3e/Content/Core/Investigators.hs": {
     "ts": ["backend-node/src/investigators.ts", "backend-node/src/azathoth.ts"],

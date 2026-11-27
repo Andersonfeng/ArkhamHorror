@@ -80,4 +80,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 ## Next dependency chain
 
+The first LCG acceptance scenario is The Gathering (`01104`), chapter one of the Core Set Night of the Zealot campaign (`01`). It belongs to `backend/arkham-api` and uses the LCG frontend under `frontend`. Use the original campaign setup, encounter deck and scenario resolutions as the comparison baseline. For an initial integration fixture, the existing Haskell scenario spec expects 26 cards in the starting encounter deck.
+
+The local Haskell HTTP service responded on port 3002. A separate Vite frontend on port 8083 proxied its health and LCG game routes successfully. The LCG game route requested authentication. A signed-in reference playthrough and a version-matched seeded comparison remain to be run.
+
 Extend the Core Set investigator roster, including starting possessions and investigator reactions, so the round-end replacement path can run to the actual no-investigators-remain outcome. Add seeded win traces and compare setup and runtime traces with `AH3e.Engine.Setup` and `AH3e.Engine.Run` before treating the scenario as equivalent.

@@ -24,6 +24,7 @@ const starting = {
   'agnes-baker': ['heirloom-of-hyperborea', 'storm-of-spirits', 'flesh-ward'],
   'daniela-reyes': ['gabriel', 'ace-of-swords', 'wrench'],
   'tommy-muldoon': ['becky', 'handcuffs', 'motorcycle'],
+  'jenny-barnes': ['search-for-izzie', 'dressed-to-the-nines', 'jennys-twin-45s'],
 } as const
 
 const cards = {
@@ -36,6 +37,9 @@ const cards = {
   becky: ['Becky', 'starting/becky'],
   handcuffs: ['Handcuffs', 'starting/handcuffs'],
   motorcycle: ['Motorcycle', 'starting/motorcycle'],
+  'search-for-izzie': ['Search for Izzie', 'starting/search-for-izzie'],
+  'dressed-to-the-nines': ['Dressed to the Nines', 'starting/dressed-to-the-nines'],
+  'jennys-twin-45s': ["Jenny's Twin 45s", 'starting/jennys-twin-45s'],
   'archive-2': ['Anomalies', 'archive/002'],
   'archive-3': ['Déjà Vu', 'archive/003'],
   'archive-4': ['Profane Ritual', 'archive/004'],
@@ -63,7 +67,7 @@ type InvestigatorId = keyof typeof starting
 const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
 type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack' | 'Evade' | 'Ward' | 'Research'
   | 'RevealRitualMarker' | 'StopRitual' | 'ErectProtectiveWard' | 'MoveToFuture' | 'PrepareElderSign'
-  | 'OpenLuggage'
+  | 'OpenLuggage' | 'TrustFund'
 interface MoveState {
   investigator: InvestigatorId
   remaining: number
@@ -73,6 +77,7 @@ interface MoveState {
   ignoringMonsters: boolean
 }
 type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' }
+type SpecialRerollSource = 'daniel-chesterfield' | 'ace-of-rods' | 'dressed-to-the-nines' | 'search-for-izzie'
 type HarmStat = 'damage' | 'horror'
 type ReckoningSource = { tag: 'SourceScenario' } | { tag: 'SourceHeadline' | 'SourceCard'; contents: number }
 const mythosLabels: Record<string, string> = {
@@ -152,8 +157,10 @@ type Command =
   | { tag: 'CloverClubGamble' }
   | { tag: 'UseDanielChesterfield'; contents: number }
   | { tag: 'UseAceOfRods'; contents: [number, Skill] }
-  | { tag: 'RerollSpecialDie'; contents: ['daniel-chesterfield' | 'ace-of-rods', number, number] }
-  | { tag: 'FinishSpecialReroll'; contents: 'daniel-chesterfield' | 'ace-of-rods' }
+  | { tag: 'RerollSpecialDie'; contents: [SpecialRerollSource, number, number] }
+  | { tag: 'FinishSpecialReroll'; contents: SpecialRerollSource }
+  | { tag: 'UseSearchForIzzie'; contents: number }
+  | { tag: 'RerollForIzzie' }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
   | { tag: 'FlipDejaVu' | 'FinishDejaVu' }
@@ -698,6 +705,7 @@ function nextAttack(game: AzathothGame, investigator: Investigator) {
 }
 
 function harmCapacity(game: AzathothGame, card: number, stat: HarmStat) {
+  if (game.cards[card] === 'search-for-izzie') return 2
   if (game.cards[card] === 'becky') return stat === 'damage' ? 2 : 3
   if (game.cards[card] === 'daniel-chesterfield') return stat === 'damage' ? 3 : 1
   if (game.cards[card] === 'the-moon') return stat === 'horror' ? 3 : 0
@@ -816,7 +824,9 @@ function defeatInvestigator(game: AzathothGame, investigator: Investigator, stat
 }
 
 function continueAfterDefeat(game: AzathothGame) {
-  if (game.phase === 'MonsterPhase') {
+  if (game.phase === 'ActionPhase') {
+    game.queue = [{ tag: 'EndTurn' }, ...(game.queue ?? [])]
+  } else if (game.phase === 'MonsterPhase') {
     game.queue = [{ tag: 'ContinueMonsterAttacks' }, ...(game.queue ?? [])]
   } else if (game.phase === 'EncounterPhase' && !game.queue?.some(command => command.tag === 'BeginMythosPhase')) {
     game.queue = [{ tag: 'BeginMythosPhase' }, ...(game.queue ?? [])]
@@ -1586,7 +1596,7 @@ function matchesAssetType(game: AzathothGame, card: number, type: 'item' | 'spel
   return type === 'spell' ? code === 'storm-of-spirits'
     : ['gabriel', 'wrench', 'ace-of-swords', 'heirloom-of-hyperborea', 'wooden-homunculus',
       'abandoned-luggage', 'contraband-whiskey', 'service-piece', 'ace-of-rods', 'the-moon',
-      'becky', 'handcuffs', 'motorcycle'].includes(code)
+      'becky', 'handcuffs', 'motorcycle', 'jennys-twin-45s'].includes(code)
 }
 
 function headlineDiscardCandidates(
@@ -1844,6 +1854,11 @@ function askForRerolls(game: AzathothGame, investigator: Investigator) {
     choices.push(choice('TextLabel', 'Stray Cat: discard to add two successes', { tag: 'UseStrayCat', contents: cat }))
   }
   if (game.test?.dice.length) {
+    const izzie = investigator.assets.find(card =>
+      game.cards[card] === 'search-for-izzie' && game.assets[card].usedInRound !== game.round,
+    )
+    if (izzie !== undefined) choices.push(choice('TextLabel', 'Search for Izzie: suffer one damage and one horror to reroll',
+      { tag: 'UseSearchForIzzie', contents: izzie }))
     const daniel = investigator.assets.find(card =>
       game.cards[card] === 'daniel-chesterfield' && game.assets[card].usedInRound !== game.round,
     )
@@ -1870,7 +1885,7 @@ function askForRerolls(game: AzathothGame, investigator: Investigator) {
   ask(game, 'Modify your dice', choices)
 }
 
-function promptSpecialReroll(game: AzathothGame, investigator: Investigator, source: 'daniel-chesterfield' | 'ace-of-rods', left: number) {
+function promptSpecialReroll(game: AzathothGame, investigator: Investigator, source: SpecialRerollSource, left: number) {
   if (left <= 0) {
     finishSpecialReroll(game, investigator, source)
     return
@@ -1883,11 +1898,11 @@ function promptSpecialReroll(game: AzathothGame, investigator: Investigator, sou
   ])
 }
 
-function finishSpecialReroll(game: AzathothGame, investigator: Investigator, source: 'daniel-chesterfield' | 'ace-of-rods') {
+function finishSpecialReroll(game: AzathothGame, investigator: Investigator, source: SpecialRerollSource) {
   if (source === 'daniel-chesterfield' && investigateCondition(game, investigator, true) === undefined) {
     gainCondition(game, investigator, 'dark-pact')
   }
-  finishReroll(game, investigator, source === 'ace-of-rods')
+  finishReroll(game, investigator, source === 'ace-of-rods' || source === 'dressed-to-the-nines')
 }
 
 function finishReroll(game: AzathothGame, investigator: Investigator, spentFocus: boolean) {
@@ -2013,7 +2028,8 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
 function beginAttackTest(game: AzathothGame, investigator: Investigator, card: number, skill: 'Strength' | 'Lore') {
   const servicePiece = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'service-piece')
   const becky = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'becky')
-  const modifier = monsterDefinition(game.cards[card]).attackModifier + (becky ? 4 : servicePiece ? 2 : 0)
+  const twin45s = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'jennys-twin-45s')
+  const modifier = monsterDefinition(game.cards[card]).attackModifier + (becky ? 4 : twin45s ? 3 : servicePiece ? 2 : 0)
   game.test = {
     investigator: investigator.id, kind: { tag: 'OtherTest' }, skill, modifier,
     attackTarget: card, step: 'DeterminePool', dice: [],
@@ -2127,6 +2143,7 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
   }
   const restricted = hasRestrictingMonster(game, investigator)
   const actions: Action[] = restricted ? [] : ['GatherResources', 'Move']
+  if (investigator.id === 'jenny-barnes' && investigator.money < 3) actions.push('TrustFund')
   if (!restricted && investigator.clues > 0) actions.push('Research')
   if (!restricted && investigator.assets.some(card => game.cards[card] === 'abandoned-luggage')) actions.push('OpenLuggage')
   if (!restricted && game.board.spaces[investigator.space ?? '']?.doom > 0) actions.push('Ward')
@@ -2151,6 +2168,7 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
     ErectProtectiveWard: 'Erect a protective ward over Arkham',
     MoveToFuture: 'Move to the future', PrepareElderSign: 'Prepare the Elder Sign ritual',
     OpenLuggage: 'Abandoned Luggage: test observation to open it',
+    TrustFund: 'Trust Fund: gain $3',
   }
   ask(game, 'Choose an action', [
     ...actions.filter(action => !investigator.performed.includes(action)).map(action => {
@@ -2319,7 +2337,8 @@ function dispatch(game: AzathothGame, command: Command) {
   if (command.tag === 'SelectInvestigator') {
     const id = command.contents
     const investigator: Investigator = {
-      id, player: game.leader, status: 'Joining', space: null, money: id === 'tommy-muldoon' ? 2 : 3, damage: 0, horror: 0,
+      id, player: game.leader, status: 'Joining', space: null,
+      money: id === 'jenny-barnes' ? 5 : id === 'tommy-muldoon' ? 2 : 3, damage: 0, horror: 0,
       clues: 0, remnants: 0, assets: [], focus: {}, active: false, delayed: false,
       actionsTaken: 0, performed: [],
     }
@@ -2744,6 +2763,15 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'FinishGatherResources':
       finishGatherResources(game, investigator)
       break
+    case 'TrustFund': {
+      perform(investigator, command.tag)
+      const dressed = investigator.assets.some(id => game.cards[id] === 'dressed-to-the-nines')
+      const amount = dressed ? 5 : 3
+      investigator.money += amount
+      game.log.push('@' + investigator.id + ' gains $' + amount + ' from Trust Fund')
+      actionTurn(game, investigator)
+      break
+    }
     case 'TestGravedigger':
     case 'TestServerAtVelmas':
       game.test = {
@@ -2933,11 +2961,13 @@ function dispatch(game: AzathothGame, command: Command) {
       const choices = game.test!.dice.map((die, index) =>
         choice('DieLabel', [index, die.value], { tag: 'RerollDie', contents: [command.contents, index] }),
       )
-      const ace = investigator.assets.find(card => game.cards[card] === 'ace-of-rods' &&
-        game.assets[card].usedInRound !== game.round)
-      if (command.contents.kind === 'focus' && ace !== undefined) {
-        choices.push(choice('TextLabel', 'Ace of Rods: reroll any number of dice instead',
-          { tag: 'UseAceOfRods', contents: [ace, command.contents.skill] }))
+      if (command.contents.kind === 'focus') {
+        for (const card of investigator.assets) {
+          if (!['ace-of-rods', 'dressed-to-the-nines'].includes(game.cards[card]) ||
+            game.assets[card].usedInRound === game.round) continue
+          choices.push(choice('TextLabel', cardName(game.cards[card]) + ': reroll any number of dice instead',
+            { tag: 'UseAceOfRods', contents: [card, command.contents.skill] }))
+        }
       }
       ask(game, 'Choose a die to reroll', choices)
       break
@@ -2946,12 +2976,23 @@ function dispatch(game: AzathothGame, command: Command) {
       game.assets[command.contents].usedInRound = game.round
       promptSpecialReroll(game, investigator, 'daniel-chesterfield', game.test!.dice.length)
       break
+    case 'UseSearchForIzzie':
+      game.assets[command.contents].usedInRound = game.round
+      game.queue = [{ tag: 'RerollForIzzie' }, ...(game.queue ?? [])]
+      promptHarm(game, investigator, { source: 'Search for Izzie', damage: 1, horror: 1, resume: 'queue' }, 'damage')
+      break
+    case 'RerollForIzzie':
+      if (game.test && investigator.status === 'Playing') {
+        promptSpecialReroll(game, investigator, 'search-for-izzie', game.test.dice.length)
+      }
+      break
     case 'UseAceOfRods': {
       const [card, skill] = command.contents
       if (investigator.focus[skill] === 1) delete investigator.focus[skill]
       else investigator.focus[skill]!--
       game.assets[card].usedInRound = game.round
-      promptSpecialReroll(game, investigator, 'ace-of-rods', game.test!.dice.length)
+      const source = game.cards[card] === 'dressed-to-the-nines' ? 'dressed-to-the-nines' : 'ace-of-rods'
+      promptSpecialReroll(game, investigator, source, game.test!.dice.length)
       break
     }
     case 'RerollSpecialDie': {

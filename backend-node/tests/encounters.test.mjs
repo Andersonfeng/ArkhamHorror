@@ -90,6 +90,51 @@ test('Motorcycle offers three free steps and charges only for the saved fourth s
   assert.equal(game.questions[1].prompt, 'Choose an action')
 })
 
+test('Jenny starts with five dollars and can use her enhanced Trust Fund while engaged', () => {
+  const game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'jenny-barnes')
+  const jenny = game.investigators['jenny-barnes']
+  assert.equal(jenny.money, 5)
+  choose(game, 'GainStartingPossession', ['Dressed to the Nines', ['dressed-to-the-nines']])
+  choose(game, 'ClearActiveCard')
+  choose(game, 'ClearActiveCard')
+  jenny.money = 2
+  const card = game.monsterDeck.find(id => game.cards[id] === 'high-priest')
+  game.monsterDeck = game.monsterDeck.filter(id => id !== card)
+  game.monsters[card] = { card, space: 'train-station', damage: 0,
+    state: { tag: 'Engaged', contents: ['jenny-barnes'] } }
+  choose(game, 'ClearActiveCard')
+  choose(game, 'TrustFund')
+  assert.equal(jenny.money, 7)
+  assert.equal(jenny.actionsTaken, 1)
+  assert.ok(!game.questions[1].choices.some(option => option.messages[0].tag === 'GatherResources'))
+})
+
+test('Search for Izzie pays damage and horror before a saved reroll', () => {
+  let game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'jenny-barnes')
+  choose(game, 'GainStartingPossession', ["Jenny's Twin 45s", ['jennys-twin-45s']])
+  choose(game, 'ClearActiveCard')
+  choose(game, 'ClearActiveCard')
+  const card = game.monsterDeck.find(id => game.cards[id] === 'high-priest')
+  game.monsterDeck = game.monsterDeck.filter(id => id !== card)
+  game.monsters[card] = { card, space: 'train-station', damage: 0, state: { tag: 'Ready' } }
+  choose(game, 'ClearActiveCard')
+  choose(game, 'Attack')
+  choose(game, 'AttackMonster', card)
+  choose(game, 'RollEncounterTest')
+  assert.equal(game.test.dice.length, 5)
+  choose(game, 'UseSearchForIzzie')
+  choose(game, 'ContinueHarm', 'Suffer it yourself')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ContinueHarm', 'Suffer it yourself')
+  assert.equal(game.investigators['jenny-barnes'].damage, 1)
+  assert.equal(game.investigators['jenny-barnes'].horror, 1)
+  choose(game, 'RerollSpecialDie')
+  choose(game, 'FinishSpecialReroll')
+  assert.ok(!game.questions[1].choices.some(option => option.messages[0].tag === 'UseSearchForIzzie'))
+})
+
 test('Tommy can use Becky and then spend the Handcuffs reaction on a surviving cultist', () => {
   let game = newAzathothGame(1, '0')
   choose(game, 'SelectInvestigator', 'tommy-muldoon')

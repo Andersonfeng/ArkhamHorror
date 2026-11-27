@@ -18,7 +18,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Starting loadouts beyond Agnes, Daniela, Tommy, and Jenny", "Investigator and signature card rules including Tommy's multiplayer engagement substitution"]
+    "remaining": ["Starting loadouts beyond Agnes, Daniela, Tommy, Jenny, and Michael", "Shared investigator and signature card rules, including reaction timing and multiplayer engagement substitution"]
   },
   "backend/ah3e/library/AH3e/Content/Core/NeighborhoodCards.hs": {
     "ts": ["backend-node/src/encounters.ts"],

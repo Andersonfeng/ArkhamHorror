@@ -110,6 +110,59 @@ test('Jenny starts with five dollars and can use her enhanced Trust Fund while e
   assert.ok(!game.questions[1].choices.some(option => option.messages[0].tag === 'GatherResources'))
 })
 
+test('Michael can test for protection money, then recover sanity after defeating a monster in an attack', () => {
+  let game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'michael-mcglen')
+  choose(game, 'GainStartingPossession', ["O'Bannion Member", ['obannion-member']])
+  choose(game, 'ClearActiveCard')
+  choose(game, 'ClearActiveCard')
+  const card = game.monsterDeck.find(id => game.cards[id] === 'hooded-stalker')
+  game.monsterDeck = game.monsterDeck.filter(id => id !== card)
+  game.monsters = { [card]: { card, space: 'train-station', damage: 0, state: { tag: 'Ready' } } }
+  choose(game, 'ClearActiveCard')
+  const michael = game.investigators['michael-mcglen']
+  michael.horror = 1
+  choose(game, 'GatherResources')
+  choose(game, 'TestMerchantTalent')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(michael.money, 6)
+  choose(game, 'Attack')
+  choose(game, 'AttackMonster', card)
+  choose(game, 'RollEncounterTest')
+  assert.equal(game.test.dice.length, 8)
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(game.phase, 'ActionPhase')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'OutForRevenge')
+  choose(game, 'RevengeSanity')
+  assert.equal(game.investigators['michael-mcglen'].horror, 0)
+  assert.equal(game.monsters[card], undefined)
+})
+
+test("Ol' Boiler can damage itself and a monster after Michael's move engages the monster", () => {
+  const game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'michael-mcglen')
+  choose(game, 'GainStartingPossession', ["Ol' Boiler", ['ol-boiler']])
+  for (let index = 0; index < 3; index++) choose(game, 'ClearActiveCard')
+  const destination = Object.keys(game.board.borders['train-station'])[0]
+  const card = game.monsterDeck.find(id => game.cards[id] === 'abyssal-servant')
+  game.monsterDeck = game.monsterDeck.filter(id => id !== card)
+  game.monsters = { [card]: { card, space: destination, damage: 0, state: { tag: 'Ready' } } }
+  choose(game, 'Move')
+  choose(game, 'MoveInvestigator', destination)
+  choose(game, 'UseBoiler')
+  choose(game, 'BoilerDamage', card)
+  const boiler = game.investigators['michael-mcglen'].assets.find(id => game.cards[id] === 'ol-boiler')
+  assert.equal(game.assets[boiler].damage, 2)
+  assert.equal(game.monsters[card].damage, 2)
+  assert.equal(game.investigators['michael-mcglen'].actionsTaken, 1)
+})
+
 test('Search for Izzie pays damage and horror before a saved reroll', () => {
   let game = newAzathothGame(1, '0')
   choose(game, 'SelectInvestigator', 'jenny-barnes')

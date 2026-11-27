@@ -25,6 +25,7 @@ const starting = {
   'daniela-reyes': ['gabriel', 'ace-of-swords', 'wrench'],
   'tommy-muldoon': ['becky', 'handcuffs', 'motorcycle'],
   'jenny-barnes': ['search-for-izzie', 'dressed-to-the-nines', 'jennys-twin-45s'],
+  'michael-mcglen': ['chicago-typewriter', 'obannion-member', 'ol-boiler'],
 } as const
 
 const cards = {
@@ -40,6 +41,9 @@ const cards = {
   'search-for-izzie': ['Search for Izzie', 'starting/search-for-izzie'],
   'dressed-to-the-nines': ['Dressed to the Nines', 'starting/dressed-to-the-nines'],
   'jennys-twin-45s': ["Jenny's Twin 45s", 'starting/jennys-twin-45s'],
+  'chicago-typewriter': ['Chicago Typewriter', 'starting/chicago-typewriter'],
+  'obannion-member': ["O'Bannion Member", 'starting/obannion-member'],
+  'ol-boiler': ["Ol' Boiler", 'starting/ol-boiler'],
   'archive-2': ['Anomalies', 'archive/002'],
   'archive-3': ['Déjà Vu', 'archive/003'],
   'archive-4': ['Profane Ritual', 'archive/004'],
@@ -152,7 +156,10 @@ type Command =
   | { tag: 'HomunculusRerollDie'; contents: number }
   | { tag: 'UseStrayCat' | 'UseWhiskey'; contents: number }
   | { tag: 'TestGravedigger' | 'TestServerAtVelmas' | 'FinishGatherResources' }
-  | { tag: 'TestMerchantTalent'; contents: 'stevedore' | 'performer' }
+  | { tag: 'TestMerchantTalent'; contents: 'stevedore' | 'performer' | 'obannion-member' }
+  | { tag: 'OutForRevenge' | 'RevengeSanity' | 'RevengeFocus' }
+  | { tag: 'UseBoiler'; contents: number }
+  | { tag: 'BoilerDamage'; contents: number }
   | { tag: 'DiscardEncounterFocus'; contents: Skill }
   | { tag: 'CloverClubGamble' }
   | { tag: 'UseDanielChesterfield'; contents: number }
@@ -237,7 +244,9 @@ export interface AzathothGame {
   moving: number
   bonusFocus: boolean
   motorcyclePaidStep?: boolean
-  usedGatherSources?: EncounterSpecial[]
+  movingForAction?: boolean
+  revengeAfterMove?: boolean
+  usedGatherSources?: (EncounterSpecial | 'obannion-member')[]
   encounter?: {
     card: number
     investigator: InvestigatorId
@@ -268,7 +277,7 @@ export interface AzathothGame {
     bonusSuccesses?: number
     scenarioAction?: { kind: 'Ward'; space: string } | { kind: 'Research' | 'ElderSign' | 'Gravedigger' | 'ServerAtVelmas' }
       | { kind: 'OpenLuggage'; card: number }
-      | { kind: 'MerchantTalent'; code: 'stevedore' | 'performer' }
+      | { kind: 'MerchantTalent'; code: 'stevedore' | 'performer' | 'obannion-member' }
     step: 'DeterminePool' | 'ManipulateDice' | 'TestResolved'
     dice: { value: number }[]
   } | null
@@ -705,6 +714,7 @@ function nextAttack(game: AzathothGame, investigator: Investigator) {
 }
 
 function harmCapacity(game: AzathothGame, card: number, stat: HarmStat) {
+  if (game.cards[card] === 'ol-boiler') return stat === 'damage' ? 5 : 0
   if (game.cards[card] === 'search-for-izzie') return 2
   if (game.cards[card] === 'becky') return stat === 'damage' ? 2 : 3
   if (game.cards[card] === 'daniel-chesterfield') return stat === 'damage' ? 3 : 1
@@ -1596,7 +1606,7 @@ function matchesAssetType(game: AzathothGame, card: number, type: 'item' | 'spel
   return type === 'spell' ? code === 'storm-of-spirits'
     : ['gabriel', 'wrench', 'ace-of-swords', 'heirloom-of-hyperborea', 'wooden-homunculus',
       'abandoned-luggage', 'contraband-whiskey', 'service-piece', 'ace-of-rods', 'the-moon',
-      'becky', 'handcuffs', 'motorcycle', 'jennys-twin-45s'].includes(code)
+      'becky', 'handcuffs', 'motorcycle', 'jennys-twin-45s', 'chicago-typewriter', 'ol-boiler'].includes(code)
 }
 
 function headlineDiscardCandidates(
@@ -1973,7 +1983,7 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
       scenarioAction.kind === 'MerchantTalent') {
       if (successes > 0) {
         investigator.money += 2
-        const name = scenarioAction.kind === 'MerchantTalent' ? encounterSpecials[scenarioAction.code]
+        const name = scenarioAction.kind === 'MerchantTalent' ? cardName(scenarioAction.code)
           : scenarioAction.kind === 'Gravedigger' ? 'Gravedigger' : "Server at Velma's"
         game.log.push('@' + investigator.id + ' gains 2 dollars from ' + name)
       }
@@ -2027,9 +2037,10 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
 
 function beginAttackTest(game: AzathothGame, investigator: Investigator, card: number, skill: 'Strength' | 'Lore') {
   const servicePiece = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'service-piece')
-  const becky = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'becky')
+  const heavyWeapon = skill === 'Strength' &&
+    investigator.assets.some(id => game.cards[id] === 'becky' || game.cards[id] === 'chicago-typewriter')
   const twin45s = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'jennys-twin-45s')
-  const modifier = monsterDefinition(game.cards[card]).attackModifier + (becky ? 4 : twin45s ? 3 : servicePiece ? 2 : 0)
+  const modifier = monsterDefinition(game.cards[card]).attackModifier + (heavyWeapon ? 4 : twin45s ? 3 : servicePiece ? 2 : 0)
   game.test = {
     investigator: investigator.id, kind: { tag: 'OtherTest' }, skill, modifier,
     attackTarget: card, step: 'DeterminePool', dice: [],
@@ -2120,14 +2131,52 @@ function resolveAttackDamage(game: AzathothGame, investigator: Investigator, car
       }
     }
     if (code === 'swift-byakhee') {
+      if (investigator.id === 'michael-mcglen') game.revengeAfterMove = true
       ask(game, "Break away on the byakhee's wings?", [
         choice('TextLabel', 'Disengage all monsters and move up to three spaces', { tag: 'ByakheeMove', contents: true }),
         choice('TextLabel', 'Stay where you are', { tag: 'ByakheeMove', contents: false }),
       ])
       return
     }
+    if (investigator.id === 'michael-mcglen') {
+      offerRevenge(game)
+      return
+    }
   }
   if (successes > 0 && queueHandcuffs(game, investigator, [card], { tag: 'ContinueActionTurn' })) return
+  actionTurn(game, investigator)
+}
+
+function offerRevenge(game: AzathothGame) {
+  game.revengeAfterMove = undefined
+  ask(game, 'Use an ability?', [
+    choice('DoneLabel', 'Skip', { tag: 'ContinueActionTurn' }),
+    choice('TextLabel', 'Out for Revenge', { tag: 'OutForRevenge' }),
+  ])
+}
+
+function finishMovement(game: AzathothGame, investigator: Investigator) {
+  game.moving = 0
+  game.motorcyclePaidStep = undefined
+  if (game.encounterEffects?.[0]?.kind === 'move-up-to') {
+    advanceEncounter(game, investigator)
+    return
+  }
+  if (game.revengeAfterMove) {
+    offerRevenge(game)
+    return
+  }
+  if (game.movingForAction) {
+    game.movingForAction = undefined
+    const boiler = investigator.assets.find(card => game.cards[card] === 'ol-boiler')
+    if (boiler !== undefined && engagedMonsters(game, investigator).length) {
+      ask(game, 'Use an ability?', [
+        choice('DoneLabel', 'Skip', { tag: 'ContinueActionTurn' }),
+        choice('TextLabel', "Ol' Boiler: two damage to a monster and two to itself", { tag: 'UseBoiler', contents: boiler }),
+      ])
+      return
+    }
+  }
   actionTurn(game, investigator)
 }
 
@@ -2302,9 +2351,13 @@ function finishGatherResources(game: AzathothGame, investigator: Investigator) {
 
 function offerGatherReactions(game: AzathothGame, investigator: Investigator) {
   const neighborhood = game.board.spaces[investigator.space ?? '']?.neighborhood
-  const available = (code: EncounterSpecial) => !game.usedGatherSources?.includes(code) &&
+  const available = (code: EncounterSpecial | 'obannion-member') => !game.usedGatherSources?.includes(code) &&
     investigator.assets.find(card => game.cards[card] === code)
   const choices: Choice[] = []
+  if (available('obannion-member')) {
+    choices.push(choice('TextLabel', "O'Bannion Member: test strength for $2",
+      { tag: 'TestMerchantTalent', contents: 'obannion-member' }))
+  }
   if (neighborhood === 'rivertown' && available('gravedigger')) {
     choices.push(choice('TextLabel', 'Gravedigger: test for an additional $2', { tag: 'TestGravedigger' }))
   }
@@ -2725,7 +2778,7 @@ function dispatch(game: AzathothGame, command: Command) {
         }
         game.moving = 3
         moveQuestion(game, investigator)
-      } else actionTurn(game, investigator)
+      } else finishMovement(game, investigator)
       break
     case 'ReplaceInvestigator': {
       const available = (Object.keys(starting) as (keyof typeof starting)[])
@@ -2788,7 +2841,7 @@ function dispatch(game: AzathothGame, command: Command) {
       game.usedGatherSources = [...(game.usedGatherSources ?? []), command.contents]
       game.test = {
         investigator: investigator.id, kind: { tag: 'OtherTest' },
-        skill: command.contents === 'stevedore' ? 'Strength' : 'Influence',
+        skill: command.contents === 'performer' ? 'Influence' : 'Strength',
         scenarioAction: { kind: 'MerchantTalent', code: command.contents }, step: 'DeterminePool', dice: [],
       }
       ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
@@ -2846,6 +2899,7 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     case 'Move':
       perform(investigator, 'Move')
+      game.movingForAction = true
       if (investigator.assets.some(card => game.cards[card] === 'motorcycle')) {
         ask(game, 'Move', [
           choice('TextLabel', 'Move normally', { tag: 'BeginVehicleMove', contents: false }),
@@ -2872,17 +2926,42 @@ function dispatch(game: AzathothGame, command: Command) {
       game.moving = stopped ? 0 : Math.max(0, game.moving - 1)
       if (!stopped && (game.moving > 0 || (game.motorcyclePaidStep && investigator.money > 0))) {
         moveQuestion(game, investigator)
-      } else {
-        game.motorcyclePaidStep = undefined
-        if (game.encounterEffects?.[0]?.kind === 'move-up-to') advanceEncounter(game, investigator)
-        else actionTurn(game, investigator)
-      }
+      } else finishMovement(game, investigator)
       break
     }
     case 'FinishMove':
-      game.moving = 0
-      game.motorcyclePaidStep = undefined
-      if (game.encounterEffects?.[0]?.kind === 'move-up-to') advanceEncounter(game, investigator)
+      finishMovement(game, investigator)
+      break
+    case 'UseBoiler': {
+      const boiler = game.assets[command.contents]
+      boiler.damage += 2
+      if (boiler.damage >= 5) discardAsset(game, investigator, boiler.card)
+      const targets = Object.values(game.monsters).filter(monster => monster.space === investigator.space)
+      ask(game, 'Choose a monster to damage', targets.map(monster =>
+        choice('MonsterLabel', monster.card, { tag: 'BoilerDamage', contents: monster.card }),
+      ))
+      break
+    }
+    case 'BoilerDamage': {
+      const monster = game.monsters[command.contents]
+      monster.damage += 2
+      game.log.push(cardName(game.cards[monster.card]) + " suffers 2 damage from Ol' Boiler")
+      if (monster.damage >= monsterDefinition(game.cards[monster.card]).health) discardMonster(game, monster.card)
+      actionTurn(game, investigator)
+      break
+    }
+    case 'OutForRevenge':
+      ask(game, 'Out for Revenge', [
+        choice('TextLabel', 'Recover one sanity', { tag: 'RevengeSanity' }),
+        choice('TextLabel', 'Focus one skill', { tag: 'RevengeFocus' }),
+      ])
+      break
+    case 'RevengeSanity':
+      investigator.horror = Math.max(0, investigator.horror - 1)
+      actionTurn(game, investigator)
+      break
+    case 'RevengeFocus':
+      if (skills.some(skill => !investigator.focus[skill])) focusQuestion(game, investigator)
       else actionTurn(game, investigator)
       break
     case 'EndTurn':

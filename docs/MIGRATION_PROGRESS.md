@@ -68,6 +68,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 35. Added Jenny Barnes to solo setup and replacement, including five starting dollars and her starting choices. Trust Fund is available while engaged and pays five with Dressed to the Nines. Search for Izzie resolves damage and horror before offering its once-per-round reroll, and Dressed to the Nines can replace a paid focus reroll. Jenny's Twin 45s contribute the Strength bonus registered by the Haskell behavior. Tests cover Trust Fund while engaged and a saved harm assignment before rerolling. The Twin 45s printed die adjustment has no corresponding hook in the inspected Haskell registration and remains open for parity review.
 
+36. Added Michael McGlen to solo setup and replacement with Chicago Typewriter and the O'Bannion Member or Ol' Boiler choice. The Typewriter contributes Strength dice, O'Bannion Member offers a paid-out Strength test after gathering, and Ol' Boiler can damage a monster and itself after a move that leaves Michael engaged. Out for Revenge offers recovery or focus after an attack defeats a monster. Tests cover gathering, the attack reaction across serialization, and the post-move damage. Shared reaction parity remains pending.
+
 ## Next dependency chain
 
 Extend the Core Set investigator roster, including starting possessions and investigator reactions, so the round-end replacement path can run to the actual no-investigators-remain outcome. Add seeded win traces and compare setup and runtime traces with `AH3e.Engine.Setup` and `AH3e.Engine.Run` before treating the scenario as equivalent.

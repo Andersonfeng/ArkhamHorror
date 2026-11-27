@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { azathothBoard, printedDoomSpaces } from './azathoth-board.ts'
+import { temporalFissure } from './azathoth-anomalies.ts'
 import { azathothEvents, type EventCode } from './azathoth-events.ts'
 import { azathothMonsters, monsterDefinition, type AzathothMonsterCode } from './azathoth-monsters.ts'
 import { coreDrawCards, type CoreDrawCode } from './core-draw-cards.ts'
@@ -121,6 +122,7 @@ type Command =
   | { tag: 'EvadeMonster'; contents: [number, number] }
   | { tag: 'ServantDrag'; contents: [number, string] }
   | { tag: 'ResearchClues'; contents: number }
+  | { tag: 'RemoveEncounterDoom'; contents: [string, number] }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
   | { tag: 'FlipDejaVu' | 'FinishDejaVu' }
@@ -196,7 +198,7 @@ export interface AzathothGame {
   encounter?: {
     card: number
     investigator: InvestigatorId
-    deck: { tag: 'StreetDeck' } | { tag: 'NeighborhoodDeck'; contents: string }
+    deck: { tag: 'StreetDeck' | 'AnomalyDeck' } | { tag: 'NeighborhoodDeck'; contents: string }
     section?: [number, number]
     gainedNeighborhoodClue?: boolean
   } | null
@@ -755,14 +757,29 @@ function beginEncounter(game: AzathothGame, investigator: Investigator) {
   }
   const street = space?.kind.tag === 'StreetSpace'
   const type = space?.kind.contents
-  const decks = prepareEncounterDecks(game)
   const neighborhood = space?.neighborhood
   if (neighborhood && game.board.neighborhoods[neighborhood].anomaly) {
-    game.status = 'Preview complete'
-    const message = 'Anomaly encounters are pending migration.'
-    if (game.log.at(-1) !== message) game.log.push(message)
+    game.status = 'InProgress'
+    const pile = game.scenarioAnomalies
+    const draw = pile && drawTop(pile.deck)
+    if (!draw) {
+      finishEncounter(game)
+      return
+    }
+    const { card, rest } = draw
+    const { section, effects } = temporalFissure(game.cards[card], space.doom)
+    pile.deck = rest
+    game.activeCard = card
+    game.turn = investigator.id
+    game.encounter = { card, investigator: investigator.id, deck: { tag: 'AnomalyDeck' }, section: [section, 3] }
+    game.encounterEffects = [...effects]
+    game.log.push('Encounter: Temporal Fissure at ' + space.name)
+    ask(game, 'Resolve the anomaly at ' + space.name, [
+      choice('DoneLabel', 'Resolve encounter', { tag: 'ResolveEncounter' }),
+    ])
     return
   }
+  const decks = prepareEncounterDecks(game)
   const neighborhoodDeck = neighborhood
     ? game.scenarioEvents?.neighborhoods[neighborhood] ?? (neighborhood === 'northside' ? decks.northside : [])
     : []
@@ -1170,12 +1187,22 @@ function placeDoom(game: AzathothGame, id: string) {
   }
 }
 
+function removeDoom(game: AzathothGame, id: string, amount: number) {
+  const space = game.board.spaces[id]
+  const removed = Math.min(space.doom, amount)
+  space.doom -= removed
+  const neighborhood = space.neighborhood && game.board.neighborhoods[space.neighborhood]
+  if (neighborhood && neighborhood.spaces.every(key => game.board.spaces[key].doom === 0)) neighborhood.anomaly = false
+  return removed
+}
+
 function clearEncounter(game: AzathothGame) {
   if (game.encounter) {
     const deck = game.encounter.deck
-    const decks = prepareEncounterDecks(game)
     const card = game.encounter.card
-    if (game.scenarioEvents && Object.hasOwn(azathothEvents, game.cards[card])) {
+    if (deck.tag === 'AnomalyDeck') {
+      game.scenarioAnomalies!.deck.push(card)
+    } else if (game.scenarioEvents && Object.hasOwn(azathothEvents, game.cards[card])) {
       const events = game.scenarioEvents
       if (game.encounter.gainedNeighborhoodClue) events.discard.unshift(card)
       else {
@@ -1185,8 +1212,9 @@ function clearEncounter(game: AzathothGame) {
         game.seed = insertion.seed
       }
     } else {
-      const pile = deck.tag === 'StreetDeck' ? decks.street
-        : game.scenarioEvents?.neighborhoods[deck.contents] ?? decks.northside
+      const decks = prepareEncounterDecks(game)
+      const pile = deck.tag === 'NeighborhoodDeck' ? game.scenarioEvents?.neighborhoods[deck.contents] ?? decks.northside
+        : decks.street
       pile.push(card)
     }
     if (game.activeCard === card) game.activeCard = null
@@ -1289,6 +1317,25 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
         ]
       } else advanceEncounter(game, investigator)
       break
+    case 'remove-doom': {
+      const space = game.board.spaces[investigator.space ?? '']
+      const neighborhood = space?.neighborhood ? game.board.neighborhoods[space.neighborhood] : undefined
+      const targets = (effect.scope === 'here' ? (space ? [space.id] : []) : neighborhood?.spaces ?? [])
+        .filter(id => game.board.spaces[id].doom > 0 && (effect.scope !== 'other' || id !== space.id)).sort()
+      if (targets.length > 1) {
+        ask(game, 'Choose a space to take doom from', targets.map(id =>
+          choice('SpaceLabel', id, { tag: 'RemoveEncounterDoom', contents: [id, effect.amount] }),
+        ))
+      } else {
+        if (targets.length) removeDoom(game, targets[0], effect.amount)
+        advanceEncounter(game, investigator)
+      }
+      break
+    }
+    case 'become-delayed':
+      investigator.delayed = true
+      advanceEncounter(game, investigator)
+      break
     case 'spawn-monster': {
       const at = effect.at === 'here' ? investigator.space : unstableSpace(game)
       if (at) {
@@ -1365,7 +1412,9 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       break
     }
     default:
-      if (!game.headline) finishEncounter(game)
+      if (game.encounter?.deck.tag === 'AnomalyDeck') {
+        ask(game, 'Encounter resolved', [choice('DoneLabel', 'Continue', { tag: 'FinishEncounter' })])
+      } else if (!game.headline) finishEncounter(game)
       else if (game.headline.asked || game.headline.reckoning) discardHeadline(game)
       else ask(game, 'Headline read', [choice('DoneLabel', 'Continue', { tag: 'FinishHeadline' })])
   }
@@ -1687,12 +1736,7 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
     game.encounterTestSuccesses = undefined
     if (scenarioAction.kind === 'Ward') {
       const space = game.board.spaces[scenarioAction.space]
-      const removed = Math.min(successes, space.doom)
-      space.doom -= removed
-      const neighborhood = space.neighborhood && game.board.neighborhoods[space.neighborhood]
-      if (neighborhood && neighborhood.spaces.every(id => game.board.spaces[id].doom === 0)) {
-        neighborhood.anomaly = false
-      }
+      const removed = removeDoom(game, space.id, successes)
       if (removed >= 2) investigator.remnants++
       if (removed > 0) game.log.push('@' + investigator.id + ' removes ' + removed + ' doom from ' + space.name)
     } else if (scenarioAction.kind === 'ElderSign') {
@@ -2472,6 +2516,10 @@ function dispatch(game: AzathothGame, command: Command) {
       resolveWildAnimal(game, investigator, command.contents)
       break
     case 'AdvanceCardEffect':
+      advanceEncounter(game, investigator)
+      break
+    case 'RemoveEncounterDoom':
+      removeDoom(game, ...command.contents)
       advanceEncounter(game, investigator)
       break
     case 'FinishHeadline':

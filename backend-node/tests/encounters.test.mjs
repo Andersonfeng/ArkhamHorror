@@ -589,6 +589,65 @@ function addCodexFixture(game, number, flipped, tokens = {}) {
   game.codex.push({ number, card, flipped, tokens })
 }
 
+function anomalyEncounter(number, doom, elsewhere = {}) {
+  const { game } = actionFixture([])
+  game.monsters = {}
+  game.cup = ['BlankToken', 'BlankToken']
+  const neighborhood = game.board.neighborhoods.northside
+  neighborhood.anomaly = true
+  for (const id of neighborhood.spaces) game.board.spaces[id].doom = elsewhere[id] ?? 0
+  game.board.spaces['train-station'].doom = doom
+  const code = 'temporal-fissure-' + String(number).padStart(2, '0')
+  const card = game.scenarioAnomalies.deck.find(id => game.cards[id] === code)
+  assert.ok(card)
+  game.scenarioAnomalies.deck = [card, ...game.scenarioAnomalies.deck.filter(id => id !== card)]
+  choose(game, 'EndTurn')
+  assert.equal(game.encounter.deck.tag, 'AnomalyDeck')
+  return game
+}
+
+test('Temporal Fissure uses a local doom band, saves its neighborhood choice and returns to the bottom', () => {
+  let game = anomalyEncounter(1, 1, { 'arkham-advertiser': 1 })
+  const card = game.encounter.card
+  const deck = [...game.scenarioAnomalies.deck]
+  assert.deepEqual(game.encounter.section, [0, 3])
+  assert.equal(game.activeCard, card)
+  choose(game, 'ResolveEncounter')
+  choose(game, 'ChooseEncounterEffect')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'RemoveEncounterDoom', 'arkham-advertiser')
+  assert.equal(game.investigators['agnes-baker'].money, 1)
+  assert.equal(game.board.spaces['arkham-advertiser'].doom, 0)
+  assert.equal(game.board.spaces['train-station'].doom, 1)
+  assert.equal(game.activeCard, card)
+  choose(game, 'FinishEncounter')
+  assert.deepEqual(game.scenarioAnomalies.deck, [...deck, card])
+  assert.equal(game.phase, 'MythosPhase')
+})
+
+test('Temporal Fissure can remove the final doom after resolving harm in the same branch', () => {
+  const game = anomalyEncounter(2, 2)
+  assert.deepEqual(game.encounter.section, [1, 3])
+  choose(game, 'ResolveEncounter')
+  const investigator = game.investigators['agnes-baker']
+  assert.equal(investigator.damage, 2)
+  assert.equal(investigator.remnants, 1)
+  assert.equal(game.board.spaces['train-station'].doom, 0)
+  assert.equal(game.board.neighborhoods.northside.anomaly, false)
+  choose(game, 'FinishEncounter')
+})
+
+test('a two-doom Temporal Fissure can trade delay for removing doom', () => {
+  const game = anomalyEncounter(8, 2)
+  assert.deepEqual(game.encounter.section, [2, 3])
+  choose(game, 'ResolveEncounter')
+  choose(game, 'ChooseEncounterEffect')
+  assert.equal(game.investigators['agnes-baker'].delayed, true)
+  assert.equal(game.investigators['agnes-baker'].remnants, 1)
+  assert.equal(game.board.spaces['train-station'].doom, 0)
+  choose(game, 'FinishEncounter')
+})
+
 test('revealing the blue ritual marker spawns cultists from the bottom and cleans up after both discoveries', () => {
   let expected
   const { game } = actionFixture([], state => {

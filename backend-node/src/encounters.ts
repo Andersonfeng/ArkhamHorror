@@ -19,6 +19,8 @@ export type EncounterEffect =
   | { kind: 'test-harm'; stat: 'damage' | 'horror'; amount: number }
   | { kind: 'split-rolled-harm' }
   | { kind: 'doom-here'; amount: number }
+  | { kind: 'remove-doom'; scope: 'here' | 'nearby' | 'other'; amount: number }
+  | { kind: 'become-delayed' }
   | { kind: 'spawn-monster'; at: 'here' | 'unstable' }
   | { kind: 'cursed' }
   | { kind: 'discard-or-harm'; assetType: 'item' | 'spell'; card?: number; damage: number; horror: number }

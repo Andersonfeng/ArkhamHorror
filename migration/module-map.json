@@ -1,6 +1,6 @@
 {
   "backend/ah3e/library/AH3e/Content/Core/ApproachOfAzathoth.hs": {
-    "ts": ["backend-node/src/azathoth-board.ts", "backend-node/src/azathoth-events.ts", "backend-node/src/azathoth.ts"],
+    "ts": ["backend-node/src/azathoth-board.ts", "backend-node/src/azathoth-events.ts", "backend-node/src/azathoth-anomalies.ts", "backend-node/src/azathoth.ts"],
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",

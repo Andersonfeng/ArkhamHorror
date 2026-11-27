@@ -48,6 +48,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 25. Connected the seven-doom Time Unstuck escalation. It expands the Mythos cup, keeps or creates the red marker, archives the superseded codex cards, and adds The Future as a disconnected space. The special encounter assigns two horror through the shared harm flow. The Elder Sign action transfers one sheet clue on a successful Lore test and records Lost in Time at five transferred clues. Thirteen sheet doom records Blind Chaos and clears the pending queue. Both terminal states are exposed to the table view. Tests cover saved codex acknowledgement, special harm, the final clue transfer, and the loss threshold. These scenarios use controlled state fixtures and full Haskell traces remain pending.
 
+26. Connected all twelve Temporal Fissure cards to anomalous neighborhood encounters. The local doom count determines which of the three printed sections applies. The shared interpreter resolves doom removal, neighborhood target choices, delays, tests and costs. The revealed card stays visible until acknowledgement and returns to the bottom of the anomaly deck. Tests cover each section band, saved target selection, consecutive harm and doom removal, and clearing an anomaly. Reaction windows and reference traces for all branches remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

@@ -121,6 +121,7 @@ type Command =
   | { tag: 'ResearchClues'; contents: number }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
+  | { tag: 'FlipDejaVu' | 'FinishDejaVu' | 'ArchiveDejaVu' }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -183,6 +184,7 @@ export interface AzathothGame {
   sheetClues: number
   sheetDoom: number
   dejaVuObjectiveResolved?: boolean
+  archivedCodexCards?: number[]
   sheetMarkers: number
   moving: number
   bonusFocus: boolean
@@ -439,6 +441,12 @@ function eventDeckForDraw(game: AzathothGame) {
 
 export function resumeActionPreview(game: AzathothGame) {
   if (game.status !== 'Preview complete') return
+  if (game.pendingMythos === 'The Déjà Vu codex threshold has been reached. Its resolution is pending migration.') {
+    game.status = 'InProgress'
+    game.pendingMythos = undefined
+    ask(game, 'Continue resolving Déjà Vu', [choice('DoneLabel', 'Continue', { tag: 'FlipDejaVu' })])
+    return
+  }
   if (game.log.at(-1) === 'Investigator replacement is pending migration.') {
     game.status = 'InProgress'
     ask(game, 'Continue after investigator defeat', [
@@ -1104,7 +1112,7 @@ function placeDoomInOrder(game: AzathothGame, spaces: string[]) {
 function placeSheetDoom(game: AzathothGame) {
   game.sheetDoom++
   if (game.sheetDoom >= 3 && game.codex.some(card => card.number === 3 && !card.flipped)) {
-    pauseMythos(game, 'The Déjà Vu codex threshold has been reached. Its resolution is pending migration.')
+    game.queue = [{ tag: 'FlipDejaVu' }, ...(game.queue ?? [])]
   }
 }
 
@@ -1861,6 +1869,38 @@ function isBlockedEpicenter(game: AzathothGame, space: string) {
     game.board.spaces[space]?.markers.some(marker => marker.color === 'red')
 }
 
+function revealCultists(game: AzathothGame, count: number) {
+  const deck = game.monsterDeck ?? []
+  const found: number[] = []
+  const skipped: number[] = []
+  while (deck.length && found.length < count) {
+    const card = deck.pop()!
+    if (monsterDefinition(game.cards[card]).cultist) found.push(card)
+    else skipped.unshift(card)
+  }
+  const shuffled = shuffleCards(game.seed!, skipped)
+  game.seed = shuffled.seed
+  game.monsterDeck = [...shuffled.cards, ...deck]
+  return found
+}
+
+function addProfaneRitualIfReady(game: AzathothGame) {
+  if (game.sheetClues < 3 || game.codex.some(card => card.number === 4)) return
+  const dejaVu = game.codex.some(card => card.number === 3 && !card.flipped) && !game.dejaVuObjectiveResolved
+  const timeUnstuck = game.codex.some(card => card.number === 5 && !card.flipped) &&
+    Object.values(game.board.spaces).every(space => !space.markers.length)
+  if (!dejaVu && !timeUnstuck) return
+  if (dejaVu) game.dejaVuObjectiveResolved = true
+  const locations = ['arkham-advertiser', 'black-cave', 'independence-square', 'unvisited-isle', 'velmas-diner']
+  const { cards: colors, seed } = shuffleCards(game.seed!, ['blue', 'red', 'white', 'white', 'white'])
+  game.seed = seed
+  game.codex.push({ number: 4, card: addCard(game, 'archive-4'), flipped: true, tokens: {} })
+  for (const [index, space] of locations.entries()) {
+    game.board.spaces[space].markers.push({ color: colors[index], faceUp: false })
+  }
+  game.log.push('Profane Ritual is added to the codex')
+}
+
 function revealRitualMarker(game: AzathothGame, investigator: Investigator) {
   const space = game.board.spaces[investigator.space!]
   const index = space.markers.findIndex(marker => !marker.faceUp)
@@ -1884,17 +1924,7 @@ function revealRitualMarker(game: AzathothGame, investigator: Investigator) {
   game.queue = [...continuation, ...(game.queue ?? [])]
   if (marker.color === 'blue') {
     game.codex.push({ number: 6, card: addCard(game, 'archive-6'), flipped: false, tokens: {} })
-    const deck = game.monsterDeck ?? []
-    const found: number[] = []
-    const skipped: number[] = []
-    while (deck.length && found.length < 2) {
-      const card = deck.pop()!
-      if (monsterDefinition(game.cards[card]).cultist) found.push(card)
-      else skipped.unshift(card)
-    }
-    const shuffled = shuffleCards(game.seed!, skipped)
-    game.seed = shuffled.seed
-    game.monsterDeck = [...shuffled.cards, ...deck]
+    const found = revealCultists(game, 2)
     game.queue.unshift(...found.map<Command>(card => ({ tag: 'PlaceMonster', contents: [card, space.id] })))
   } else if (marker.color === 'red') {
     const destroyed = game.codex.some(card => card.number === 6 && card.flipped)
@@ -2082,20 +2112,44 @@ function dispatch(game: AzathothGame, command: Command) {
       investigator.clues -= command.contents
       game.sheetClues += command.contents
       if (command.contents > 0) game.log.push('@' + investigator.id + ' researches ' + command.contents + ' clues')
-      if (game.sheetClues >= 3 && !game.dejaVuObjectiveResolved && game.codex.some(card => card.number === 3 && !card.flipped) &&
-        !game.codex.some(card => card.number === 4)) {
-        game.dejaVuObjectiveResolved = true
-        const locations = ['arkham-advertiser', 'black-cave', 'independence-square', 'unvisited-isle', 'velmas-diner']
-        const { cards: colors, seed } = shuffleCards(game.seed!, ['blue', 'red', 'white', 'white', 'white'])
-        game.seed = seed
-        game.codex.push({ number: 4, card: addCard(game, 'archive-4'), flipped: true, tokens: {} })
-        for (const [index, space] of locations.entries()) {
-          game.board.spaces[space].markers.push({ color: colors[index], faceUp: false })
-        }
-        game.log.push('Profane Ritual is added to the codex')
-      }
+      addProfaneRitualIfReady(game)
       actionTurn(game, investigator)
       break
+    case 'FlipDejaVu': {
+      const entry = game.codex.find(card => card.number === 3 && !card.flipped)
+      if (!entry) break
+      entry.flipped = true
+      game.log.push('Card 3 flips')
+      game.queue = [{ tag: 'FinishDejaVu' }, ...(game.queue ?? [])]
+      if (!investigator.space) break
+      const streets = Object.values(game.board.spaces).filter(space => space.kind.tag === 'StreetSpace')
+        .map(space => space.id).sort()
+      const targets = closestSpaces(game.board.borders, investigator.space, streets)
+        .filter(target => target === investigator.space || shortestSteps(game.board.borders, investigator.space!, target).length > 0)
+      if (!targets.length) break
+      const [cultist] = revealCultists(game, 1)
+      if (cultist === undefined) break
+      if (targets.length === 1) game.queue.unshift({ tag: 'PlaceMonster', contents: [cultist, targets[0]] })
+      else ask(game, 'Choose where the cultist spawns', targets.map(space =>
+        choice('SpaceLabel', space, { tag: 'PlaceMonster', contents: [cultist, space] }),
+      ))
+      break
+    }
+    case 'FinishDejaVu':
+      if (!game.codex.some(card => card.number === 5)) {
+        game.codex.push({ number: 5, card: addCard(game, 'archive-5'), flipped: false, tokens: {} })
+      }
+      addProfaneRitualIfReady(game)
+      ask(game, 'Card 3 read', [choice('DoneLabel', 'Continue', { tag: 'ArchiveDejaVu' })])
+      break
+    case 'ArchiveDejaVu': {
+      const entry = game.codex.find(card => card.number === 3)
+      if (entry) {
+        game.archivedCodexCards = [entry.card, ...(game.archivedCodexCards ?? [])]
+        game.codex = game.codex.filter(card => card.number !== 3)
+      }
+      break
+    }
     case 'RevealRitualMarker':
       perform(investigator, command.tag)
       revealRitualMarker(game, investigator)
@@ -2439,7 +2493,7 @@ export function azathothView(state: AzathothGame) {
     item: state.coreDrawPiles?.item ?? [], ally: state.coreDrawPiles?.ally ?? [], spell: state.coreDrawPiles?.spell ?? [],
     display: state.coreDrawPiles?.display ?? [], anomaly: state.scenarioAnomalies?.deck ?? [],
     terror: [], special: [], starting: state.returnedAssets?.starting ?? [],
-    conditions: state.returnedAssets?.conditions ?? [], archive: [], investigation: [],
+    conditions: state.returnedAssets?.conditions ?? [], archive: state.archivedCodexCards ?? [], investigation: [],
     setAside: state.scenarioAnomalies?.setAside ?? [], removed: [],
   }
   return {

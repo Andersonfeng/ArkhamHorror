@@ -694,20 +694,55 @@ test('Spawn Clue finishes the event acknowledgement before drawing the next toke
   assert.equal(game.activeToken, 'SpawnClueToken')
 })
 
-test('Spread Doom draws from the bottom and preserves the second draw at a codex threshold', () => {
-  const game = startMythos('SpreadDoomToken')
+test('Spread Doom flips Déjà Vu, archives it after acknowledgement, and preserves the second draw', () => {
+  let game = startMythos('SpreadDoomToken')
   const card = game.scenarioEvents.deck.at(-1)
   const { doomSpace, neighborhood } = azathothEvents[game.cards[card]]
   game.board.neighborhoods[neighborhood].anomaly = true
   game.sheetDoom = 2
+  game.cup = ['BlankToken']
+  const dejaVu = game.codex.find(entry => entry.number === 3).card
+  const cultist = game.monsterDeck.find(id => game.cards[id] === 'high-priest')
+  const watcher = game.monsterDeck.find(id => game.cards[id] === 'eyeless-watcher')
+  game.monsterDeck = [cultist, watcher]
   const before = game.board.spaces[doomSpace].doom
   choose(game, 'ResolveMythosToken')
   assert.equal(game.scenarioEvents.discard[0], card)
   assert.equal(game.board.spaces[doomSpace].doom, before)
   assert.equal(game.sheetDoom, 3)
-  assert.match(game.pendingMythos, /Déjà Vu/)
-  assert.equal(game.status, 'Preview complete')
+  assert.equal(game.status, 'InProgress')
+  assert.ok(game.codex.some(entry => entry.number === 3 && entry.flipped))
+  if (game.questions[1].choices[0].messages[0].tag === 'PlaceMonster') {
+    game = JSON.parse(JSON.stringify(game))
+    choose(game, 'PlaceMonster')
+  }
+  assert.equal(game.board.spaces[game.monsters[cultist].space].kind.tag, 'StreetSpace')
+  assert.deepEqual(game.monsterDeck, [watcher])
+  assert.ok(game.codex.some(entry => entry.number === 5 && !entry.flipped))
   assert.ok(game.queue.some(command => command.tag === 'DrawMythosToken'))
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ArchiveDejaVu')
+  assert.ok(!game.codex.some(entry => entry.number === 3))
+  assert.equal(azathothView(game).game.decks.archive[0], dejaVu)
+  assert.equal(game.activeToken, 'BlankToken')
+})
+
+test('an older save paused at Déjà Vu continues without placing doom twice', () => {
+  const game = startMythos('BlankToken')
+  game.questions = {}
+  game.activeToken = null
+  game.cup = ['BlankToken']
+  game.sheetDoom = 3
+  game.status = 'Preview complete'
+  game.pendingMythos = 'The Déjà Vu codex threshold has been reached. Its resolution is pending migration.'
+  game.monsterDeck = []
+  resumeActionPreview(game)
+  choose(game, 'FlipDejaVu')
+  choose(game, 'ArchiveDejaVu')
+  assert.equal(game.sheetDoom, 3)
+  assert.equal(game.pendingMythos, undefined)
+  assert.ok(game.codex.some(entry => entry.number === 5))
+  assert.equal(game.activeToken, 'BlankToken')
 })
 
 test('Gate Burst shuffles the revealed event with the discard and asks where to place doom', () => {

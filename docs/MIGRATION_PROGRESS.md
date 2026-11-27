@@ -44,6 +44,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 23. Connected Profane Ritual's marker action to live solo turns. White is discarded, blue opens the ritual site and spawns up to two cultists from the bottom of the monster deck, and red installs the epicenter barrier and asks the investigator to leave. Both discoveries remove the remaining white markers and return Profane Ritual to the archive. Stopping the ritual spends five sheet clues and unlocks the epicenter. The protective ward spends three more clues and records a victory. Tests cover spawn order and deck contents, persistence through displacement, and the victory state. The doom thresholds, future branch, and defeat outcomes remain pending.
 
+24. Connected the three-doom Déjà Vu flip. It reveals the bottom of the monster deck until it finds a cultist, restores skipped monsters in shuffled order, and prompts when the closest streets tie. Time Unstuck enters the codex, and Déjà Vu returns to the archive after acknowledgement. Saved queues continue with the same Mythos draw, including legacy saves paused on the old threshold. Time Unstuck also checks the clue objective when added or when research adds clues. The seven-doom escalation and future outcomes remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

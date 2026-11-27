@@ -76,6 +76,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 39. Added Minh Thi Phan to solo setup and replacement. All Around You offers a neighborhood-clue-based reroll once per round, Analytical Mind adds eligible dice at the focus limit, and Synergy increases that limit. King in Yellow can research one clue after horror without using an action and resumes the original harm continuation. The regression test exercises the reaction across a saved choice. Allied use of All Around You and Synergy remains part of multiplayer work.
 
+40. Added a serializable spell payment and test continuation with horror, remnants and Agnes's Blood Casting. Storm of Spirits and Mists of R'lyeh pay before using Lore with the original monster modifier. Healing Words turns successes into health recovery, and Heirloom of Hyperborea offers focus after the spell resolves. Tests cover all three routes, including save and restore in the payment prompt. Other spells, prevention and generalized spell reactions remain pending.
+
 ## Next dependency chain
 
 Extend the Core Set investigator roster, including starting possessions and investigator reactions, so the round-end replacement path can run to the actual no-investigators-remain outcome. Add seeded win traces and compare setup and runtime traces with `AH3e.Engine.Setup` and `AH3e.Engine.Run` before treating the scenario as equivalent.

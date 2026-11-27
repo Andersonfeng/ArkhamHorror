@@ -80,7 +80,7 @@ type InvestigatorId = keyof typeof starting
 const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
 type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack' | 'Evade' | 'Ward' | 'Research'
   | 'RevealRitualMarker' | 'StopRitual' | 'ErectProtectiveWard' | 'MoveToFuture' | 'PrepareElderSign'
-  | 'OpenLuggage' | 'TrustFund' | 'UseFirstAidKit' | 'UseGrimmsFairyTales'
+  | 'OpenLuggage' | 'TrustFund' | 'UseFirstAidKit' | 'UseGrimmsFairyTales' | 'CastHealingWords'
 interface MoveState {
   investigator: InvestigatorId
   remaining: number
@@ -91,6 +91,8 @@ interface MoveState {
 }
 type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' } | { kind: 'free'; card: number }
 type SpecialRerollSource = 'daniel-chesterfield' | 'ace-of-rods' | 'dressed-to-the-nines' | 'search-for-izzie' | 'all-around-you'
+type CastingTest = { kind: 'attack'; monster: number } | { kind: 'evade'; modifier: number } | { kind: 'heal' }
+type TestSpell = { card: number; test: CastingTest }
 type HarmStat = 'damage' | 'horror'
 type ReckoningSource = { tag: 'SourceScenario' } | { tag: 'SourceHeadline' | 'SourceCard'; contents: number }
 const mythosLabels: Record<string, string> = {
@@ -180,7 +182,12 @@ type Command =
   | { tag: 'OfferRexFocus'; contents: 'test' | 'encounter' }
   | { tag: 'GainRexFocus'; contents: Skill }
   | { tag: 'ToggleTestAsset'; contents: number }
-  | { tag: 'RecoverWithItem'; contents: [HarmStat, number | null] }
+  | { tag: 'CastForTest'; contents: TestSpell }
+  | { tag: 'PaySpellCost'; contents: [TestSpell, number, HarmStat] }
+  | { tag: 'ResumeTestSpell'; contents: [TestSpell, number] }
+  | { tag: 'BeginEvadeTest'; contents: number }
+  | { tag: 'HeirloomFocus' }
+  | { tag: 'RecoverWithItem'; contents: [HarmStat, number | null, number?] }
   | { tag: 'UseAllAroundYou'; contents: number }
   | { tag: 'KingInYellowResearch'; contents: number }
   | { tag: 'ContinueAfterHarm'; contents: HarmPlan }
@@ -263,6 +270,7 @@ export interface AzathothGame {
   motorcyclePaidStep?: boolean
   remainingPaidMoveSteps?: number
   movingForAction?: boolean
+  pendingAfterCast?: boolean
   revengeAfterMove?: boolean
   usedGatherSources?: (EncounterSpecial | 'obannion-member')[]
   encounter?: {
@@ -295,7 +303,8 @@ export interface AzathothGame {
     bonusSuccesses?: number
     chosenAssets?: number[]
     assetDice?: number
-    scenarioAction?: { kind: 'Ward'; space: string } | { kind: 'Research' | 'ElderSign' | 'Gravedigger' | 'ServerAtVelmas' }
+    scenarioAction?: { kind: 'Ward'; space: string }
+      | { kind: 'Research' | 'ElderSign' | 'Gravedigger' | 'ServerAtVelmas' | 'HealingWords' }
       | { kind: 'OpenLuggage'; card: number }
       | { kind: 'MerchantTalent'; code: 'stevedore' | 'performer' | 'obannion-member' }
     step: 'DeterminePool' | 'ManipulateDice' | 'TestResolved'
@@ -872,6 +881,7 @@ function defeatInvestigator(game: AzathothGame, investigator: Investigator, stat
   investigator.focus = {}
   investigator.delayed = false
   investigator.active = false
+  game.pendingAfterCast = undefined
   game.turn = null
   if (game.headline) discardHeadline(game)
   clearEncounter(game)
@@ -1803,6 +1813,20 @@ function recoverHarm(game: AzathothGame, investigator: Investigator, card: numbe
   if (calmed > 0) game.log.push(name + ' recovers ' + calmed + ' horror')
 }
 
+function recoverAfterAction(game: AzathothGame, investigator: Investigator, stat: HarmStat, amount: number) {
+  const amounts = stat === 'damage' ? [amount, 0] as const : [0, amount] as const
+  const targets = injuredRecoveryTargets(game, investigator, amounts)
+  if (targets.length < 2) {
+    if (targets.length) recoverHarm(game, investigator, targets[0], amounts)
+    actionTurn(game, investigator)
+    return
+  }
+  ask(game, 'Choose who recovers', targets.map(id => id === null
+    ? choice('InvestigatorLabel', investigator.id, { tag: 'RecoverWithItem', contents: [stat, null, amount] })
+    : choice('CardLabel', id, { tag: 'RecoverWithItem', contents: [stat, id, amount] }),
+  ))
+}
+
 function promptPurchase(game: AzathothGame, investigator: Investigator, effect: Extract<EncounterEffect, {kind: 'buy'}>) {
   const piles = game.coreDrawPiles
   if (!piles) {
@@ -1941,7 +1965,7 @@ function promptTestEquipment(game: AzathothGame, investigator: Investigator) {
     if (kind === 'Research' && code === 'occult-scripture') return [{ card, dice: 2, hands: 1 }]
     if (kind === 'Ward' && code === 'otherworld-codex') return [{ card, dice: 3, hands: 2 }]
     if (kind === 'Ward' && code === 'secret-page') return [{ card, dice: 2, hands: 1 }]
-    if (test.evade && code === 'leather-coat') return [{ card, dice: 1, hands: 0 }]
+    if (test.evade && test.skill === 'Observation' && code === 'leather-coat') return [{ card, dice: 1, hands: 0 }]
     return []
   })
   test.chosenAssets ??= eligible.filter(asset => asset.hands === 0).map(asset => asset.card)
@@ -2107,6 +2131,9 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
           return
         }
       }
+    } else if (scenarioAction.kind === 'HealingWords') {
+      recoverAfterAction(game, investigator, 'damage', successes)
+      return
     } else if (scenarioAction.kind === 'Gravedigger' || scenarioAction.kind === 'ServerAtVelmas' ||
       scenarioAction.kind === 'MerchantTalent') {
       if (successes > 0) {
@@ -2163,13 +2190,44 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
   advanceEncounter(game, investigator, branch)
 }
 
-function beginAttackTest(game: AzathothGame, investigator: Investigator, card: number, skill: 'Strength' | 'Lore') {
-  const modifier = monsterDefinition(game.cards[card]).attackModifier
+function beginAttackTest(game: AzathothGame, investigator: Investigator, card: number, skill: 'Strength' | 'Lore', castBonus = 0) {
+  const modifier = monsterDefinition(game.cards[card]).attackModifier + castBonus
   game.test = {
     investigator: investigator.id, kind: { tag: 'OtherTest' }, skill, modifier,
     attackTarget: card, step: 'DeterminePool', dice: [],
   }
   promptTestEquipment(game, investigator)
+}
+
+function beginEvadeTest(game: AzathothGame, investigator: Investigator, modifier: number, skill: 'Observation' | 'Lore' = 'Observation') {
+  game.test = {
+    investigator: investigator.id, kind: { tag: 'OtherTest' }, skill,
+    modifier, evade: true, step: 'DeterminePool', dice: [],
+  }
+  promptTestEquipment(game, investigator)
+}
+
+function spellCost(game: AzathothGame, card: number) {
+  const def = coreCard(game, card)
+  return def?.deck === 'spell' ? def.castHorror : 1
+}
+
+function castForTest(game: AzathothGame, investigator: Investigator, spell: TestSpell) {
+  const cost = spellCost(game, spell.card)
+  const name = cardName(game.cards[spell.card])
+  game.log.push('Casting ' + name)
+  const options: Choice[] = []
+  for (let spent = 0; spent <= Math.min(cost, investigator.remnants); spent++) {
+    const rest = cost - spent
+    const stats: HarmStat[] = investigator.id === 'agnes-baker' && rest > 0 ? ['horror', 'damage'] : ['horror']
+    for (const stat of stats) {
+      const remnants = spent ? 'Spend ' + spent + (spent === 1 ? ' remnant' : ' remnants') : ''
+      const harm = rest ? (spent ? ' and suffer ' : 'Suffer ') + rest + ' ' + stat : ''
+      options.push(choice('TextLabel', remnants + harm, { tag: 'PaySpellCost', contents: [spell, spent, stat] }))
+    }
+  }
+  if (options.length === 1) game.queue = [...options[0].messages, ...(game.queue ?? [])]
+  else ask(game, 'Casting ' + name + ' costs ' + cost + ' horror', options)
 }
 
 function engagedMonsters(game: AzathothGame, investigator: Investigator) {
@@ -2308,6 +2366,17 @@ function actionAllowance(game: AzathothGame, investigator: Investigator) {
 }
 
 function actionTurn(game: AzathothGame, investigator: Investigator) {
+  if (game.pendingAfterCast) {
+    game.pendingAfterCast = undefined
+    if (investigator.assets.some(card => game.cards[card] === 'heirloom-of-hyperborea') &&
+      focusableSkills(game, investigator).length) {
+      ask(game, 'Heirloom of Hyperborea: focus one skill?', [
+        choice('TextLabel', 'Focus one skill', { tag: 'HeirloomFocus' }),
+        choice('DoneLabel', 'Skip', { tag: 'ContinueActionTurn' }),
+      ])
+      return
+    }
+  }
   if (investigator.actionsTaken >= actionAllowance(game, investigator)) {
     beginMonsterPhase(game, investigator)
     return
@@ -2323,6 +2392,8 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
     injuredRecoveryTargets(game, investigator, [1, 0]).length) actions.push('UseFirstAidKit')
   if (!restricted && investigator.assets.some(card => game.cards[card] === 'grimms-fairy-tales') &&
     injuredRecoveryTargets(game, investigator, [0, 1]).length) actions.push('UseGrimmsFairyTales')
+  if (!restricted && investigator.assets.some(card => game.cards[card] === 'healing-words') &&
+    injuredRecoveryTargets(game, investigator, [1, 0]).length) actions.push('CastHealingWords')
   if (investigator.id === 'jenny-barnes' && investigator.money < 3) actions.push('TrustFund')
   if (!restricted && investigator.clues > 0) actions.push('Research')
   if (!restricted && investigator.assets.some(card => game.cards[card] === 'abandoned-luggage')) actions.push('OpenLuggage')
@@ -2351,6 +2422,7 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
     TrustFund: 'Trust Fund: gain $3',
     UseFirstAidKit: 'First Aid Kit: recover one health',
     UseGrimmsFairyTales: "Grimms' Fairy Tales: recover one sanity",
+    CastHealingWords: 'Healing Words: recover health',
   }
   ask(game, 'Choose an action', [
     ...actions.filter(action => !investigator.performed.includes(action)).map(action => {
@@ -2869,13 +2941,20 @@ function dispatch(game: AzathothGame, command: Command) {
       const modifiers = engagedMonsters(game, investigator).map(monster =>
         monsterDefinition(game.cards[monster.card]).evadeModifier,
       )
-      game.test = {
-        investigator: investigator.id, kind: { tag: 'OtherTest' }, skill: 'Observation',
-        modifier: Math.min(...modifiers), evade: true, step: 'DeterminePool', dice: [],
-      }
-      promptTestEquipment(game, investigator)
+      const modifier = Math.min(...modifiers)
+      const mists = investigator.assets.find(card => game.cards[card] === 'mists-of-rlyeh')
+      if (mists === undefined) beginEvadeTest(game, investigator, modifier)
+      else ask(game, 'Choose the skill to test', [
+        choice('TextLabel', 'Test observation', { tag: 'BeginEvadeTest', contents: modifier }),
+        choice('CardsLabel', ["Test lore with Mists of R'lyeh", [mists]], {
+          tag: 'CastForTest', contents: { card: mists, test: { kind: 'evade', modifier } },
+        }),
+      ])
       break
     }
+    case 'BeginEvadeTest':
+      beginEvadeTest(game, investigator, command.contents)
+      break
     case 'EvadeMonster': {
       const [card, remaining] = command.contents
       exhaustEvadedMonster(game, card)
@@ -2918,12 +2997,57 @@ function dispatch(game: AzathothGame, command: Command) {
       if (storm === undefined) beginAttackTest(game, investigator, card, 'Strength')
       else ask(game, 'Choose the skill to test', [
         choice('TextLabel', 'Test strength', { tag: 'BeginAttackTest', contents: [card, 'Strength'] }),
-        choice('CardsLabel', ['Test lore with Storm of Spirits', [storm]], { tag: 'BeginAttackTest', contents: [card, 'Lore'] }),
+        choice('CardsLabel', ['Test lore with Storm of Spirits', [storm]], {
+          tag: 'CastForTest', contents: { card: storm, test: { kind: 'attack', monster: card } },
+        }),
       ])
       break
     }
-    case 'BeginAttackTest':
-      beginAttackTest(game, investigator, ...command.contents)
+    case 'BeginAttackTest': {
+      const [monster, skill] = command.contents
+      const storm = skill === 'Lore' ? investigator.assets.find(card => game.cards[card] === 'storm-of-spirits') : undefined
+      if (storm === undefined) beginAttackTest(game, investigator, monster, skill)
+      else castForTest(game, investigator, { card: storm, test: { kind: 'attack', monster } })
+      break
+    }
+    case 'CastForTest':
+      castForTest(game, investigator, command.contents)
+      break
+    case 'PaySpellCost': {
+      const [spell, spent, stat] = command.contents
+      const rest = spellCost(game, spell.card) - spent
+      investigator.remnants -= spent
+      const bonus = investigator.id === 'agnes-baker' && (spent > 0 || (rest > 0 && stat === 'damage')) ? 2 : 0
+      game.queue = [{ tag: 'ResumeTestSpell', contents: [spell, bonus] }, ...(game.queue ?? [])]
+      if (rest > 0) promptHarm(game, investigator, {
+        source: cardName(game.cards[spell.card]), damage: stat === 'damage' ? rest : 0,
+        horror: stat === 'horror' ? rest : 0, resume: 'queue',
+      }, 'damage')
+      break
+    }
+    case 'ResumeTestSpell': {
+      if (investigator.status !== 'Playing') break
+      const [{ test }, bonus] = command.contents
+      game.pendingAfterCast = true
+      if (test.kind === 'attack') beginAttackTest(game, investigator, test.monster, 'Lore', bonus)
+      else if (test.kind === 'evade') beginEvadeTest(game, investigator, test.modifier + bonus, 'Lore')
+      else {
+        game.test = {
+          investigator: investigator.id, kind: { tag: 'OtherTest' }, skill: 'Lore', modifier: -1 + bonus,
+          scenarioAction: { kind: 'HealingWords' }, step: 'DeterminePool', dice: [],
+        }
+        promptTestEquipment(game, investigator)
+      }
+      break
+    }
+    case 'CastHealingWords': {
+      perform(investigator, command.tag)
+      const card = investigator.assets.find(id => game.cards[id] === 'healing-words')!
+      castForTest(game, investigator, { card, test: { kind: 'heal' } })
+      break
+    }
+    case 'HeirloomFocus':
+      focusQuestion(game, investigator)
       break
     case 'ByakheeMove':
       if (command.contents) {
@@ -2985,22 +3109,12 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'UseGrimmsFairyTales': {
       perform(investigator, command.tag)
       const stat = command.tag === 'UseFirstAidKit' ? 'damage' : 'horror'
-      const amounts = stat === 'damage' ? [1, 0] as const : [0, 1] as const
-      const targets = injuredRecoveryTargets(game, investigator, amounts)
-      if (targets.length === 1) {
-        recoverHarm(game, investigator, targets[0], amounts)
-        actionTurn(game, investigator)
-      } else {
-        ask(game, 'Choose who recovers', targets.map(id => id === null
-          ? choice('InvestigatorLabel', investigator.id, { tag: 'RecoverWithItem', contents: [stat, null] })
-          : choice('CardLabel', id, { tag: 'RecoverWithItem', contents: [stat, id] }),
-        ))
-      }
+      recoverAfterAction(game, investigator, stat, 1)
       break
     }
     case 'RecoverWithItem': {
-      const [stat, card] = command.contents
-      recoverHarm(game, investigator, card, stat === 'damage' ? [1, 0] : [0, 1])
+      const [stat, card, amount = 1] = command.contents
+      recoverHarm(game, investigator, card, stat === 'damage' ? [amount, 0] : [0, amount])
       actionTurn(game, investigator)
       break
     }

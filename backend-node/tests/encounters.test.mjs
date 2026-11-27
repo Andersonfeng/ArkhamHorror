@@ -973,7 +973,9 @@ test('attack chooses a local monster, applies its modifier, and awards the High 
   choose(game, 'AttackMonster', card)
   assert.deepEqual(game.monsters[card].state, { tag: 'Engaged', contents: ['agnes-baker'] })
   const storm = game.investigators['agnes-baker'].assets.find(id => game.cards[id] === 'storm-of-spirits')
-  choose(game, 'BeginAttackTest', ['Test lore with Storm of Spirits', [storm]])
+  choose(game, 'CastForTest', ['Test lore with Storm of Spirits', [storm]])
+  choose(game, 'PaySpellCost', 'Suffer 1 horror')
+  assert.equal(game.investigators['agnes-baker'].horror, 1)
   assert.equal(game.test.skill, 'Lore')
   assert.equal(game.test.modifier, -1)
   choose(game, 'RollEncounterTest')
@@ -986,9 +988,64 @@ test('attack chooses a local monster, applies its modifier, and awards the High 
   choose(game, 'ContinueEncounterTest')
   assert.equal(game.monsters[card], undefined)
   assert.equal(game.monsterDeck[0], card)
+  choose(game, 'HeirloomFocus')
+  choose(game, 'FocusSkill', 'Will')
+  assert.equal(game.investigators['agnes-baker'].focus.Will, 1)
   assert.ok(game.investigators['agnes-baker'].assets.includes(spell))
   assert.ok(!game.questions[1].choices.some(choice => choice.messages[0].tag === 'Attack'))
   assert.ok(game.questions[1].choices.some(choice => choice.messages[0].tag === 'Move'))
+})
+
+test('Agnes can save a Mists of R’lyeh cost choice and spend a remnant for a Lore bonus', () => {
+  let mists
+  const { game, cards: [monster] } = actionFixture(['hooded-stalker'], state => {
+    const agnes = state.investigators['agnes-baker']
+    mists = Number(Object.keys(state.cards).find(id => state.cards[id] === 'mists-of-rlyeh'))
+    agnes.remnants = 1
+    agnes.assets.push(mists)
+    state.assets[mists] = { card: mists, owner: agnes.id, damage: 0, horror: 0, flipped: false }
+    state.coreDrawPiles.spell = state.coreDrawPiles.spell.filter(card => card !== mists)
+  })
+  choose(game, 'Evade')
+  choose(game, 'CastForTest', ["Test lore with Mists of R'lyeh", [mists]])
+  const restored = JSON.parse(JSON.stringify(game))
+  choose(restored, 'PaySpellCost', 'Spend 1 remnant')
+  assert.equal(restored.investigators['agnes-baker'].remnants, 0)
+  assert.equal(restored.investigators['agnes-baker'].horror, 0)
+  assert.equal(restored.test.skill, 'Lore')
+  assert.equal(restored.test.modifier, 1)
+  choose(restored, 'RollEncounterTest')
+  assert.equal(restored.test.dice.length, 5)
+  restored.test.dice.forEach(die => { die.value = 6 })
+  choose(restored, 'FinishEncounterTest')
+  choose(restored, 'ContinueEncounterTest')
+  assert.equal(restored.monsters[monster].state.tag, 'Exhausted')
+  choose(restored, 'ContinueActionTurn', 'Skip')
+  assert.equal(restored.phase, 'ActionPhase')
+})
+
+test('Healing Words resolves after Blood Casting damage and recovers health per success', () => {
+  const { game } = actionFixture([], state => {
+    const agnes = state.investigators['agnes-baker']
+    const card = Number(Object.keys(state.cards).find(id => state.cards[id] === 'healing-words'))
+    agnes.damage = 2
+    agnes.assets.push(card)
+    state.assets[card] = { card, owner: agnes.id, damage: 0, horror: 0, flipped: false }
+    state.coreDrawPiles.spell = state.coreDrawPiles.spell.filter(id => id !== card)
+  })
+  const agnes = game.investigators['agnes-baker']
+  choose(game, 'CastHealingWords')
+  choose(game, 'PaySpellCost', 'Suffer 1 damage')
+  assert.equal(agnes.damage, 3)
+  choose(game, 'RollEncounterTest')
+  assert.equal(game.test.dice.length, 5)
+  game.test.dice.forEach((die, index) => { die.value = index < 2 ? 6 : 1 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(agnes.damage, 1)
+  assert.equal(agnes.actionsTaken, 1)
+  choose(game, 'ContinueActionTurn', 'Skip')
+  assert.equal(game.phase, 'ActionPhase')
 })
 
 function actionFixture(codes, beforeAction = () => {}) {

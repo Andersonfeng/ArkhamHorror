@@ -25,14 +25,14 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Neighborhood decks outside Northside and Rivertown", "Shared reactions, encounter acknowledgements, and Haskell reference traces"]
+    "remaining": ["Neighborhood decks outside Northside, Rivertown, and Easttown", "Shared reactions, encounter acknowledgements, and Haskell reference traces"]
   },
   "backend/ah3e/library/AH3e/Content/SpecialBehaviors.hs": {
     "ts": ["backend-node/src/azathoth.ts"],
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Special cards outside Northside and Rivertown encounters", "Reporting Gig test asset selection and shared reaction timing", "Haskell reference traces"]
+    "remaining": ["Special cards outside Northside, Rivertown, and Easttown encounters", "Test asset selection, focus cleanup, and shared reaction timing", "Haskell reference traces"]
   },
   "backend/ah3e/library/AH3e/Content/Scenarios.hs": {
     "ts": ["backend-node/src/catalog.ts"],

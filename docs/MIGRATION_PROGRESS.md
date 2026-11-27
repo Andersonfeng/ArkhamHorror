@@ -56,6 +56,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 29. Added the eight-card Rivertown deck and its 24 location branches. The shared encounter path handles the new deck and preserves the existing pile when upgrading a save. Stray Cat offers two test successes on discard during evade, Contraband Whiskey trades horror for income in two neighborhoods, and Gravedigger offers a Strength test after gathering resources in Rivertown. Tests cover the paid special-pile gain, deck rotation, and save/restore during the Gravedigger test. Other neighborhoods and full Haskell reference traces remain pending.
 
+30. Added Easttown's eight neighborhood cards and 24 printed branches. Police Station rewards now filter both display and deck by trait and printed value. Deputy of Arkham and Service Piece contribute test dice, Server at Velma's offers a gathering reaction, and Stray Dog responds to damage from its attacker's card. Tests cover both printed value boundaries across save and restore and the ordered double reward. Shared test asset selection, focus cleanup, and reference traces remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

@@ -7,6 +7,10 @@ export const encounterSpecials = {
   'stray-cat': 'Stray Cat',
   'contraband-whiskey': 'Contraband Whiskey',
   gravedigger: 'Gravedigger',
+  'deputy-of-arkham': 'Deputy of Arkham',
+  'service-piece': 'Service Piece',
+  'server-at-velmas': "Server at Velma's",
+  'stray-dog': 'Stray Dog',
 } as const
 export type EncounterSpecial = keyof typeof encounterSpecials
 
@@ -24,7 +28,7 @@ export type EncounterEffect =
   | { kind: 'may-pay'; cost: EncounterCost; then: EncounterEffect[] }
   | { kind: 'choose'; options: { label: string; cost?: EncounterCost; effects: EncounterEffect[] }[] }
   | { kind: 'buy'; trait: 'Common' | 'Curio'; limit?: number; halfPrice?: boolean; ifBought?: EncounterEffect[]; rumorChecked?: boolean }
-  | { kind: 'acquire'; pile: 'item' | 'ally' | 'spell'; trait?: string }
+  | { kind: 'acquire'; pile: 'item' | 'ally' | 'spell'; trait?: string; minValue?: number; maxValue?: number }
   | { kind: 'harm'; damage: number; horror: number }
   | { kind: 'test-harm'; stat: 'damage' | 'horror'; amount: number }
   | { kind: 'split-rolled-harm' }
@@ -366,5 +370,58 @@ export const rivertownEncounterRules = {
       { label: 'Apply for the position', effects: [special('gravedigger')] },
       { label: 'Take a stroll', effects: [recover('horror', 1)] },
     ] }],
+  },
+} satisfies Record<string, Record<string, EncounterEffect[]>>
+
+const cheapCommon = { ...common, maxValue: 3 }
+const costlyCommon = { ...common, minValue: 4 }
+const delayEffect = { kind: 'become-delayed' } as const
+const halfCommon = buy('Common', 1, undefined, true)
+const health = (amount: number) => recover('damage', amount)
+const sanity = (amount: number) => recover('horror', amount)
+
+export const easttownEncounterRules = {
+  'easttown-01': {
+    'hibbs-roadhouse': [sanity(2)],
+    'police-station': [testOrPay('Influence', 'Spend one remnant', remnant, special('deputy-of-arkham'), special('service-piece'))],
+    'velmas-diner': [health(2), halfCommon],
+  },
+  'easttown-02': {
+    'hibbs-roadhouse': [halfCommon],
+    'police-station': [cheapCommon],
+    'velmas-diner': [health(2), pass('Influence', special('server-at-velmas'))],
+  },
+  'easttown-03': {
+    'hibbs-roadhouse': [mayPay(money(1), sanity(2), special('stray-dog'))],
+    'police-station': [testOrPay('Observation', 'Spend one clue', { kind: 'clues', amount: 1 }, costlyCommon)],
+    'velmas-diner': [mayPay(money(1), health(3))],
+  },
+  'easttown-04': {
+    'hibbs-roadhouse': [mayPay(money(1), sanity(3))],
+    'police-station': [{ kind: 'test', skill: 'Observation', onPass: [blessed], onFail: [delayEffect] }],
+    'velmas-diner': [mayPay(money(1), health(3))],
+  },
+  'easttown-05': {
+    'hibbs-roadhouse': [{ kind: 'choose', options: [
+      { label: 'Test strength', effects: [harmTest('Strength', sanity(3), 1, 0)] },
+      { label: 'Spend $1', cost: money(1), effects: [sanity(3)] },
+    ] }],
+    'police-station': [pass('Influence', common)],
+    'velmas-diner': [testOrPay('Observation', 'Spend $1', money(1), blessed)],
+  },
+  'easttown-06': {
+    'hibbs-roadhouse': [sanity(2), mayPay(money(1), blessed)],
+    'police-station': [cheapCommon],
+    'velmas-diner': [health(2), mayPay(money(1), health(2))],
+  },
+  'easttown-07': {
+    'hibbs-roadhouse': [mayPay(money(1), sanity(3))],
+    'police-station': [pass('Influence', costlyCommon)],
+    'velmas-diner': [mayPay(money(1), health(3))],
+  },
+  'easttown-08': {
+    'hibbs-roadhouse': [sanity(2), mayPay(money(1), sanity(2))],
+    'police-station': [{ kind: 'spawn-clue' }, { kind: 'test', skill: 'Observation', onPass: [common], onFail: [delayEffect] }],
+    'velmas-diner': [mayPay(money(1), health(3))],
   },
 } satisfies Record<string, Record<string, EncounterEffect[]>>

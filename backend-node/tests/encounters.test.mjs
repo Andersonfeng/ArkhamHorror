@@ -177,6 +177,39 @@ test('Rivertown Gravedigger offers a saved Strength test after gathering resourc
   assert.equal(game.investigators['agnes-baker'].actionsTaken, 1)
 })
 
+test('Easttown police rewards enforce both printed item value boundaries', () => {
+  for (const [number, eligible, excluded] of [
+    ['02', '38-revolver', '45-automatic'],
+    ['03', '45-automatic', '38-revolver'],
+  ]) {
+    let game = encounterAt('police-station', 'easttown-' + number)
+    const entries = Object.entries(game.cards)
+    const match = Number(entries.find(([, code]) => code === eligible)[0])
+    const other = Number(entries.find(([, code]) => code === excluded)[0])
+    game.coreDrawPiles.display = [match, other]
+    game.coreDrawPiles.item = game.coreDrawPiles.item.filter(id => id !== match && id !== other)
+    game.investigators['agnes-baker'].clues = 1
+    choose(game, 'ResolveEncounter')
+    if (number === '03') choose(game, 'ChooseEncounterEffect', 'Spend one clue')
+    assert.deepEqual(game.questions[1].choices.filter(option => option.label.tag === 'CardLabel')
+      .map(option => option.label.contents), [match])
+    game = JSON.parse(JSON.stringify(game))
+    choose(game, 'GainEncounterAsset', match)
+    assert.ok(game.investigators['agnes-baker'].assets.includes(match))
+    assert.equal(game.investigators['agnes-baker'].clues, number === '03' ? 0 : 1)
+  }
+})
+
+test('Easttown police exchanges one remnant for both rewards in order', () => {
+  const game = encounterAt('police-station', 'easttown-01')
+  const investigator = game.investigators['agnes-baker']
+  investigator.remnants = 1
+  choose(game, 'ResolveEncounter')
+  choose(game, 'ChooseEncounterEffect', 'Spend one remnant')
+  assert.equal(investigator.remnants, 0)
+  assert.deepEqual(investigator.assets.slice(-2).map(id => game.cards[id]), ['deputy-of-arkham', 'service-piece'])
+})
+
 test('reaches a real street encounter from a new table without replacing the board or monsters', () => {
   const game = newAzathothGame(1, '0')
   choose(game, 'SelectInvestigator', 'agnes-baker')

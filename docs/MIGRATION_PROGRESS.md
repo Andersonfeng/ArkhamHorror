@@ -78,6 +78,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 40. Added a serializable spell payment and test continuation with horror, remnants and Agnes's Blood Casting. Storm of Spirits and Mists of R'lyeh pay before using Lore with the original monster modifier. Healing Words turns successes into health recovery, and Heirloom of Hyperborea offers focus after the spell resolves. Tests cover all three routes, including save and restore in the payment prompt. Other spells, prevention and generalized spell reactions remain pending.
 
+41. Started the LCG acceptance scenario, The Gathering. TypeScript assembles the six encounter sets into the 26-card encounter deck asserted by the original spec, places investigators at the revealed Study, and prepares the set-aside, act and agenda cards. The first act validates the group clue payment, discards enemies in the Study, and opens the Hallway and its three adjoining locations. The reference campaign bag is defined for all four difficulties, with separate resolve and failure effects for the scenario symbols. Tests cover the exact encounter deck, the first act after serialization and representative symbol effects. The LCG lobby, skill-test dispatch, Haskell shuffle trace and the remaining scenario are pending.
+
 ## Next dependency chain
 
 The first LCG acceptance scenario is The Gathering (`01104`), chapter one of the Core Set Night of the Zealot campaign (`01`). It belongs to `backend/arkham-api` and uses the LCG frontend under `frontend`. Use the original campaign setup, encounter deck and scenario resolutions as the comparison baseline. For an initial integration fixture, the existing Haskell scenario spec expects 26 cards in the starting encounter deck.

@@ -1,4 +1,25 @@
 {
+  "backend/arkham-api/library/Arkham/Scenario/Scenarios/NightOfTheZealot/TheGathering.hs": {
+    "ts": ["backend-node/src/lcg/the-gathering.ts"],
+    "status": "partial",
+    "runtime": "unwired",
+    "tests": "passing",
+    "remaining": ["LCG lobby and scenario message integration", "Chaos token effect execution", "Reference seed and shuffle trace", "Scenario resolutions and campaign effects"]
+  },
+  "backend/arkham-api/library/Arkham/Campaigns/NightOfTheZealot/ChaosBag.hs": {
+    "ts": ["backend-node/src/lcg/night-of-the-zealot.ts"],
+    "status": "implemented",
+    "runtime": "unwired",
+    "tests": "passing",
+    "remaining": ["Live LCG campaign and standalone entry points", "Haskell reference trace"]
+  },
+  "backend/arkham-api/library/Arkham/Act/Cards/NightOfTheZealot/TheGathering/Trapped.hs": {
+    "ts": ["backend-node/src/lcg/the-gathering.ts"],
+    "status": "partial",
+    "runtime": "unwired",
+    "tests": "passing",
+    "remaining": ["Live LCG act window and group payment questions", "Generic discard, move and reveal reaction timing"]
+  },
   "backend/ah3e/library/AH3e/Content/Core/ApproachOfAzathoth.hs": {
     "ts": ["backend-node/src/azathoth-board.ts", "backend-node/src/azathoth-events.ts", "backend-node/src/azathoth-anomalies.ts", "backend-node/src/azathoth.ts"],
     "status": "partial",

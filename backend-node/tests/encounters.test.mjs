@@ -210,6 +210,35 @@ test('Easttown police exchanges one remnant for both rewards in order', () => {
   assert.deepEqual(investigator.assets.slice(-2).map(id => game.cards[id]), ['deputy-of-arkham', 'service-piece'])
 })
 
+test('River Docks repeats the remnant trade across a save and stops when payment runs out', () => {
+  let game = encounterAt('river-docks', 'merchant-district-03')
+  const card = game.encounter.card
+  game.investigators['agnes-baker'].remnants = 2
+  choose(game, 'ResolveEncounter')
+  choose(game, 'ChooseEncounterEffect')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ChooseEncounterEffect')
+  const investigator = game.investigators['agnes-baker']
+  assert.equal(investigator.remnants, 0)
+  assert.equal(investigator.money, 7)
+  assert.equal(game.phase, 'MythosPhase')
+  assert.equal(game.scenarioEvents.neighborhoods['merchant-district'].at(-1), card)
+})
+
+test('Unvisited Isle grants two focus tokens above the limit after paying a Dark Pact', () => {
+  const game = encounterAt('unvisited-isle', 'merchant-district-03')
+  const investigator = game.investigators['agnes-baker']
+  investigator.focus = { Will: 1 }
+  choose(game, 'ResolveEncounter')
+  choose(game, 'ChooseEncounterEffect')
+  choose(game, 'GainEncounterAsset')
+  choose(game, 'FocusSkill', 'Lore')
+  choose(game, 'FocusSkill', 'Strength')
+  assert.deepEqual(investigator.focus, { Will: 1, Lore: 1, Strength: 1 })
+  assert.ok(investigator.assets.some(id => game.cards[id].startsWith('dark-pact-')))
+  assert.equal(game.phase, 'MythosPhase')
+})
+
 test('reaches a real street encounter from a new table without replacing the board or monsters', () => {
   const game = newAzathothGame(1, '0')
   choose(game, 'SelectInvestigator', 'agnes-baker')

@@ -58,6 +58,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 30. Added Easttown's eight neighborhood cards and 24 printed branches. Police Station rewards now filter both display and deck by trait and printed value. Deputy of Arkham and Service Piece contribute test dice, Server at Velma's offers a gathering reaction, and Stray Dog responds to damage from its attacker's card. Tests cover both printed value boundaries across save and restore and the ordered double reward. Shared test asset selection, focus cleanup, and reference traces remain pending.
 
+31. Added Merchant District's eight neighborhood cards and all 24 location branches. The shared interpreter supports repeat payments, discarding one focus, and gaining focus above the limit when printed. Performer and Stevedore join the Gather Resources reaction window and can resolve alongside Contraband Whiskey, with each option offered once per action. Tests cover the repeated remnant trade across save and restore and both extra focus tokens from the Dark Pact encounter.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

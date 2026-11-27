@@ -6,7 +6,8 @@ import { azathothMonsters, monsterDefinition, type AzathothMonsterCode } from '.
 import { coreDrawCards, type CoreDrawCode } from './core-draw-cards.ts'
 import { closestSpaces, shortestSteps } from './board-path.ts'
 import {
-  easttownEncounterRules, encounterSpecials, eventEncounterRules, northsideEncounterRules, rivertownEncounterRules, streetEncounterRules,
+  easttownEncounterRules, encounterSpecials, eventEncounterRules, merchantDistrictEncounterRules,
+  northsideEncounterRules, rivertownEncounterRules, streetEncounterRules,
   type EncounterCost, type EncounterEffect, type EncounterSpecial, type Skill,
 } from './encounters.ts'
 import { drawInt, shuffleCards } from './game-random.ts'
@@ -43,8 +44,9 @@ const cards = {
 } as const
 type StreetCardCode = keyof typeof streetEncounterRules
 const streetCodes = Object.keys(streetEncounterRules) as StreetCardCode[]
-const neighborhoodRules = { ...northsideEncounterRules, ...rivertownEncounterRules, ...easttownEncounterRules }
-const neighborhoodDeckRules = { northside: northsideEncounterRules, rivertown: rivertownEncounterRules, easttown: easttownEncounterRules }
+const neighborhoodRules = { ...northsideEncounterRules, ...rivertownEncounterRules, ...easttownEncounterRules, ...merchantDistrictEncounterRules }
+const neighborhoodDeckRules = { northside: northsideEncounterRules, rivertown: rivertownEncounterRules,
+  easttown: easttownEncounterRules, 'merchant-district': merchantDistrictEncounterRules }
 type NeighborhoodCardCode = keyof typeof neighborhoodRules
 type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode | CoreDrawCode | DarkPactCode
   | StreetCardCode | NeighborhoodCardCode | EncounterSpecial
@@ -136,6 +138,8 @@ type Command =
   | { tag: 'HomunculusRerollDie'; contents: number }
   | { tag: 'UseStrayCat' | 'UseWhiskey'; contents: number }
   | { tag: 'TestGravedigger' | 'TestServerAtVelmas' | 'FinishGatherResources' }
+  | { tag: 'TestMerchantTalent'; contents: 'stevedore' | 'performer' }
+  | { tag: 'DiscardEncounterFocus'; contents: Skill }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
   | { tag: 'FlipDejaVu' | 'FinishDejaVu' }
@@ -211,6 +215,7 @@ export interface AzathothGame {
   sheetMarkers: number
   moving: number
   bonusFocus: boolean
+  usedGatherSources?: EncounterSpecial[]
   encounter?: {
     card: number
     investigator: InvestigatorId
@@ -241,6 +246,7 @@ export interface AzathothGame {
     bonusSuccesses?: number
     scenarioAction?: { kind: 'Ward'; space: string } | { kind: 'Research' | 'ElderSign' | 'Gravedigger' | 'ServerAtVelmas' }
       | { kind: 'OpenLuggage'; card: number }
+      | { kind: 'MerchantTalent'; code: 'stevedore' | 'performer' }
     step: 'DeterminePool' | 'ManipulateDice' | 'TestResolved'
     dice: { value: number }[]
   } | null
@@ -376,7 +382,7 @@ function eventDefinition(game: AzathothGame, card: number) {
 function cardName(code: CardCode | AnomalyCode) {
   if (Object.hasOwn(streetEncounterRules, code)) return 'Street ' + Number(code.slice(-2)) + '/8'
   if (Object.hasOwn(neighborhoodRules, code)) {
-    const neighborhood = code[0].toUpperCase() + code.slice(1, -3)
+    const neighborhood = code.slice(0, -3).split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' ')
     return neighborhood + ' ' + Number(code.slice(-2)) + '/8'
   }
   if (Object.hasOwn(encounterSpecials, code)) return encounterSpecials[code as EncounterSpecial]
@@ -1460,6 +1466,7 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       break
     }
     case 'may-pay':
+    case 'repeat-pay':
       if (!canPay(game, investigator, effect.cost)) {
         advanceEncounter(game, investigator)
         break
@@ -1484,8 +1491,17 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       promptAcquisition(game, investigator, effect)
       break
     case 'focus':
-      focusQuestion(game, investigator)
+      if (skills.some(skill => !investigator.focus[skill])) focusQuestion(game, investigator)
+      else advanceEncounter(game, investigator)
       break
+    case 'discard-focus': {
+      const focused = skills.filter(skill => !!investigator.focus[skill])
+      if (focused.length) ask(game, 'Discard a focus', focused.map(skill =>
+        choice('SkillLabel', skill, { tag: 'DiscardEncounterFocus', contents: skill }),
+      ))
+      else advanceEncounter(game, investigator)
+      break
+    }
     case 'trade-remnant':
       ask(game, 'Spend 1 remnant to gain $3?', [
         ...(investigator.remnants ? [choice('TextLabel', 'Spend 1 remnant', { tag: 'TradeRemnant' })] : []),
@@ -1750,6 +1766,7 @@ function costLabel(cost: EncounterCost) {
 function chooseEncounterEffect(game: AzathothGame, investigator: Investigator, index: number) {
   const effect = game.encounterEffects?.[0]
   const option = effect?.kind === 'may-pay' ? { cost: effect.cost, effects: effect.then }
+    : effect?.kind === 'repeat-pay' ? { cost: effect.cost, effects: [...effect.then, effect] }
     : effect?.kind === 'choose' ? effect.options[index] : undefined
   if (!option) throw new Error('No encounter effect choice')
   const { cost } = option
@@ -1864,13 +1881,16 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
           return
         }
       }
-    } else if (scenarioAction.kind === 'Gravedigger' || scenarioAction.kind === 'ServerAtVelmas') {
+    } else if (scenarioAction.kind === 'Gravedigger' || scenarioAction.kind === 'ServerAtVelmas' ||
+      scenarioAction.kind === 'MerchantTalent') {
       if (successes > 0) {
         investigator.money += 2
-        const name = scenarioAction.kind === 'Gravedigger' ? 'Gravedigger' : "Server at Velma's"
+        const name = scenarioAction.kind === 'MerchantTalent' ? encounterSpecials[scenarioAction.code]
+          : scenarioAction.kind === 'Gravedigger' ? 'Gravedigger' : "Server at Velma's"
         game.log.push('@' + investigator.id + ' gains 2 dollars from ' + name)
       }
-      finishGatherResources(game, investigator)
+      if (scenarioAction.kind === 'MerchantTalent') offerGatherReactions(game, investigator)
+      else finishGatherResources(game, investigator)
       return
     } else if (scenarioAction.kind === 'OpenLuggage') {
       if (successes > 0) {
@@ -2167,9 +2187,36 @@ function perform(investigator: Investigator, action: Action) {
 }
 
 function finishGatherResources(game: AzathothGame, investigator: Investigator) {
+  game.usedGatherSources = undefined
   game.bonusFocus = investigator.id === 'daniela-reyes'
   if (game.bonusFocus) focusQuestion(game, investigator)
   else actionTurn(game, investigator)
+}
+
+function offerGatherReactions(game: AzathothGame, investigator: Investigator) {
+  const neighborhood = game.board.spaces[investigator.space ?? '']?.neighborhood
+  const available = (code: EncounterSpecial) => !game.usedGatherSources?.includes(code) &&
+    investigator.assets.find(card => game.cards[card] === code)
+  const choices: Choice[] = []
+  if (neighborhood === 'rivertown' && available('gravedigger')) {
+    choices.push(choice('TextLabel', 'Gravedigger: test for an additional $2', { tag: 'TestGravedigger' }))
+  }
+  if (neighborhood === 'easttown' && available('server-at-velmas')) {
+    choices.push(choice('TextLabel', "Server at Velma's: test for an additional $2", { tag: 'TestServerAtVelmas' }))
+  }
+  if (neighborhood === 'merchant-district') {
+    for (const code of ['performer', 'stevedore'] as const) {
+      if (available(code)) choices.push(choice('TextLabel', encounterSpecials[code] + ': test for an additional $2',
+        { tag: 'TestMerchantTalent', contents: code }))
+    }
+  }
+  const whiskey = available('contraband-whiskey')
+  if (whiskey && (neighborhood === 'merchant-district' || neighborhood === 'downtown')) {
+    choices.push(choice('TextLabel', 'Contraband Whiskey: place one horror on it to gain $2',
+      { tag: 'UseWhiskey', contents: whiskey }))
+  }
+  if (choices.length) ask(game, 'Use an ability?', [choice('DoneLabel', 'Skip', { tag: 'FinishGatherResources' }), ...choices])
+  else finishGatherResources(game, investigator)
 }
 
 export function answerAzathoth(game: AzathothGame, player: number, index: number) {
@@ -2573,26 +2620,8 @@ function dispatch(game: AzathothGame, command: Command) {
       perform(investigator, 'GatherResources')
       investigator.money++
       game.log.push('@' + investigator.id + ' gains 1 dollar')
-      const neighborhood = game.board.spaces[investigator.space ?? '']?.neighborhood
-      const whiskey = investigator.assets.find(card => game.cards[card] === 'contraband-whiskey')
-      const gravedigger = neighborhood === 'rivertown' && investigator.assets.some(card => game.cards[card] === 'gravedigger')
-      const server = neighborhood === 'easttown' && investigator.assets.some(card => game.cards[card] === 'server-at-velmas')
-      if (gravedigger) {
-        ask(game, 'Use an ability?', [
-          choice('DoneLabel', 'Skip', { tag: 'FinishGatherResources' }),
-          choice('TextLabel', 'Gravedigger: test for an additional $2', { tag: 'TestGravedigger' }),
-        ])
-      } else if (server) {
-        ask(game, 'Use an ability?', [
-          choice('DoneLabel', 'Skip', { tag: 'FinishGatherResources' }),
-          choice('TextLabel', "Server at Velma's: test for an additional $2", { tag: 'TestServerAtVelmas' }),
-        ])
-      } else if (whiskey !== undefined && (neighborhood === 'merchant-district' || neighborhood === 'downtown')) {
-        ask(game, 'Use an ability?', [
-          choice('DoneLabel', 'Skip', { tag: 'FinishGatherResources' }),
-          choice('TextLabel', 'Contraband Whiskey: place one horror on it to gain $2', { tag: 'UseWhiskey', contents: whiskey }),
-        ])
-      } else finishGatherResources(game, investigator)
+      game.usedGatherSources = []
+      offerGatherReactions(game, investigator)
       break
     }
     case 'FinishGatherResources':
@@ -2610,11 +2639,23 @@ function dispatch(game: AzathothGame, command: Command) {
         choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
       ])
       break
+    case 'TestMerchantTalent':
+      game.usedGatherSources = [...(game.usedGatherSources ?? []), command.contents]
+      game.test = {
+        investigator: investigator.id, kind: { tag: 'OtherTest' },
+        skill: command.contents === 'stevedore' ? 'Strength' : 'Influence',
+        scenarioAction: { kind: 'MerchantTalent', code: command.contents }, step: 'DeterminePool', dice: [],
+      }
+      ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
+        choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
+      ])
+      break
     case 'UseWhiskey':
       if (++game.assets[command.contents].horror >= 3) discardAsset(game, investigator, command.contents)
       investigator.money += 2
       game.log.push('@' + investigator.id + ' gains 2 dollars from Contraband Whiskey')
-      finishGatherResources(game, investigator)
+      game.usedGatherSources = [...(game.usedGatherSources ?? []), 'contraband-whiskey']
+      offerGatherReactions(game, investigator)
       break
     case 'Focus':
       perform(investigator, 'Focus')
@@ -2623,7 +2664,9 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'FocusSkill': {
       const focused = Object.keys(investigator.focus) as Skill[]
       const deputy = investigator.assets.some(card => game.cards[card] === 'deputy-of-arkham')
-      if (focused.length >= (investigatorDefs[investigator.id].focusLimit ?? 0) + (deputy ? 1 : 0)) {
+      const effect = game.encounterEffects?.[0]
+      if (!(effect?.kind === 'focus' && effect.exceed) &&
+        focused.length >= (investigatorDefs[investigator.id].focusLimit ?? 0) + (deputy ? 1 : 0)) {
         ask(game, 'Choose a focus token to replace', focused.map(skill =>
           choice('SkillLabel', skill, { tag: 'DropFocus', contents: [skill, command.contents] }),
         ))
@@ -2636,6 +2679,13 @@ function dispatch(game: AzathothGame, command: Command) {
       delete investigator.focus[command.contents[0]]
       gainFocus(game, investigator, command.contents[1])
       break
+    case 'DiscardEncounterFocus': {
+      const count = investigator.focus[command.contents] ?? 0
+      if (count > 1) investigator.focus[command.contents] = count - 1
+      else delete investigator.focus[command.contents]
+      advanceEncounter(game, investigator)
+      break
+    }
     case 'DeclineFocus':
       game.bonusFocus = false
       actionTurn(game, investigator)

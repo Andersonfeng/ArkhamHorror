@@ -11,13 +11,17 @@ export const encounterSpecials = {
   'service-piece': 'Service Piece',
   'server-at-velmas': "Server at Velma's",
   'stray-dog': 'Stray Dog',
+  performer: 'Performer',
+  stevedore: 'Stevedore',
 } as const
 export type EncounterSpecial = keyof typeof encounterSpecials
 
 export type EncounterEffect =
   | { kind: 'recover'; harm: 'damage' | 'horror'; amount: number; selfOnly?: boolean }
   | { kind: 'recover-both'; health: number; sanity: number; selfOnly?: boolean }
-  | { kind: 'focus' }
+  | { kind: 'focus'; exceed?: boolean }
+  | { kind: 'discard-focus' }
+  | { kind: 'repeat-pay'; cost: EncounterCost; then: EncounterEffect[] }
   | { kind: 'test'; skill: Skill; modifier?: number; onPass?: EncounterEffect[]; onFail?: EncounterEffect[];
       onThreePlus?: EncounterEffect[]; reward?: 'remnant' | 'blessed' }
   | { kind: 'trade-remnant' }
@@ -423,5 +427,69 @@ export const easttownEncounterRules = {
     'hibbs-roadhouse': [sanity(2), mayPay(money(1), sanity(2))],
     'police-station': [{ kind: 'spawn-clue' }, { kind: 'test', skill: 'Observation', onPass: [common], onFail: [delayEffect] }],
     'velmas-diner': [mayPay(money(1), health(3))],
+  },
+} satisfies Record<string, Record<string, EncounterEffect[]>>
+
+const focus: EncounterEffect = { kind: 'focus' }
+const focusExceed: EncounterEffect = { kind: 'focus', exceed: true }
+const recoverBoth = (amount: number): EncounterEffect => ({ kind: 'recover-both', health: amount, sanity: amount })
+const selfSanity = (amount: number): EncounterEffect => ({ kind: 'recover', harm: 'horror', amount, selfOnly: true })
+const tradeChoice = (effect: EncounterEffect): EncounterEffect => ({ kind: 'choose', options: [
+  { label: 'Spend $3', cost: money(3), effects: [effect] },
+  { label: 'Spend one remnant', cost: remnant, effects: [effect] },
+  { label: 'Decline', effects: [] },
+] })
+const strengthIncome = pass('Strength', gain('money', 'successes'))
+
+export const merchantDistrictEncounterRules = {
+  'merchant-district-01': {
+    'river-docks': [tradeChoice(blessed)],
+    'tick-tock-club': [mayPay(money(1), recoverBoth(2))],
+    'unvisited-isle': [harmTest('Lore', gain('remnants', 1), 0, 1)],
+  },
+  'merchant-district-02': {
+    'river-docks': [mayPay(delay, common)],
+    'tick-tock-club': [{ kind: 'test', skill: 'Observation', onPass: [health(3)], onFail: [mayPay(money(1), health(3))] }],
+    'unvisited-isle': [harmTest('Will', blessed, 0, 1)],
+  },
+  'merchant-district-03': {
+    'river-docks': [{ kind: 'repeat-pay', cost: remnant, then: [gain('money', 2)] }],
+    'tick-tock-club': [mayPay(money(1), recoverBoth(2))],
+    'unvisited-isle': [mayPay({ kind: 'dark-pact' }, curio, focusExceed, focusExceed)],
+  },
+  'merchant-district-04': {
+    'river-docks': [strengthIncome, special('stevedore')],
+    'tick-tock-club': [sanity(2), mayPay(money(1), selfSanity(2), { kind: 'discard-focus' })],
+    'unvisited-isle': [testOrPay('Lore', 'Spend one remnant', remnant, curio)],
+  },
+  'merchant-district-05': {
+    'river-docks': [{ kind: 'choose', options: [
+      { label: 'Test strength', effects: [harmTest('Strength', common, 2, 0)] },
+      { label: 'Spend one remnant', cost: remnant, effects: [common] },
+    ] }],
+    'tick-tock-club': [recoverBoth(1), mayPay(money(2), blessed)],
+    'unvisited-isle': [harmTest('Will', gain('remnants', 1), 0, 2)],
+  },
+  'merchant-district-06': {
+    'river-docks': [strengthIncome, common],
+    'tick-tock-club': [{ kind: 'test', skill: 'Influence', onPass: [gain('money', 2), special('performer')], onFail: [gain('money', 1)] }],
+    'unvisited-isle': [gain('remnants', 1), {
+      kind: 'test', skill: 'Lore', onPass: [focus, focus], onFail: [{ kind: 'harm', damage: 0, horror: 2 }],
+    }],
+  },
+  'merchant-district-07': {
+    'river-docks': [mayPay(remnant, threeDollars)],
+    'tick-tock-club': [mayPay(money(1), selfSanity(3), focus)],
+    'unvisited-isle': [{
+      kind: 'test', skill: 'Will', onPass: [curio], onFail: [{ kind: 'harm', damage: 0, horror: 1 }, delayEffect],
+    }],
+  },
+  'merchant-district-08': {
+    'river-docks': [tradeChoice(common)],
+    'tick-tock-club': [health(3), { kind: 'choose', options: [
+      { label: 'Test influence', effects: [{ kind: 'test', skill: 'Influence', onFail: [{ kind: 'harm', damage: 2, horror: 0 }] }] },
+      { label: 'Spend $1', cost: money(1), effects: [] },
+    ] }],
+    'unvisited-isle': [curio, { kind: 'test', skill: 'Will', onFail: [delayEffect] }],
   },
 } satisfies Record<string, Record<string, EncounterEffect[]>>

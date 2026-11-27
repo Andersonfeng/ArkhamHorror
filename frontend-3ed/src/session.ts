@@ -1,13 +1,32 @@
 import { ref, shallowRef } from 'vue'
-import { ApiError, errorText, getCatalog, whoami } from '@/api'
-import { cardArtPaths } from '@/assets'
-import { clearToken, getToken } from '@/authToken'
+import { ApiError, authenticate, errorText, getCatalog, getSiteSettings, register, whoami } from '@/api'
+import { assetHost, cardArtPaths } from '@/assets'
+import { clearToken, getToken, setToken } from '@/authToken'
 import type { Catalog, User } from '@/types'
 
 export const user = ref<User | null>(null)
 // 'loading' until whoami answers; 'error' is a server we couldn't reach, not a bad token
 export const sessionState = ref<'loading' | 'signedIn' | 'signedOut' | 'error'>('loading')
 export const sessionError = ref('')
+export const localAccounts = ref<boolean | null>(null)
+
+export async function loadSiteSettings() {
+  try {
+    const settings = await getSiteSettings()
+    if (settings.assetHost != null) assetHost.value = settings.assetHost
+    localAccounts.value = settings.localAccounts === true
+  } catch {
+    localAccounts.value = false
+  }
+}
+
+export async function signInLocally(email: string, password: string, username?: string) {
+  const { token } = username === undefined
+    ? await authenticate(email, password)
+    : await register(username, email, password)
+  setToken(token)
+  await loadSession()
+}
 
 export async function loadSession() {
   if (!getToken()) {

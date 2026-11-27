@@ -88,7 +88,7 @@ export function createStandalone(database: string, assetHost: string | null, cre
       case 'GET /health/node':
         return json(res, 200, { status: 'ok' })
       case 'GET /api/v1/site-settings':
-        return json(res, 200, { assetHost, maintenance: false, inviteOnly: false })
+        return json(res, 200, { assetHost, maintenance: false, inviteOnly: false, localAccounts: true })
       case 'GET /api/v1/3ed/catalog':
         return json(res, 200, catalog)
       case 'GET /api/v1/3ed/tables':

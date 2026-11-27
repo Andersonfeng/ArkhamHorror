@@ -129,7 +129,7 @@ test('serves public metadata without an upstream and reports unavailable game ro
     const health = await request('/health')
     assert.deepEqual(await health.json(), { status: 'ok' })
     const settings = await request('/api/v1/site-settings')
-    assert.deepEqual(await settings.json(), { assetHost: null, maintenance: false, inviteOnly: false })
+    assert.deepEqual(await settings.json(), { assetHost: null, maintenance: false, inviteOnly: false, localAccounts: true })
     const response = await request('/api/v1/3ed/catalog')
     const catalog = await response.json()
     assert.equal(catalog.scenarios.length, 13)

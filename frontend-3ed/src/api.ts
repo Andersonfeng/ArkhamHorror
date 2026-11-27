@@ -42,6 +42,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 export const whoami = () => request<User>('GET', '/whoami')
+export const getSiteSettings = () => request<{ assetHost?: string | null; localAccounts?: boolean }>('GET', '/site-settings')
+export const authenticate = (email: string, password: string) =>
+  request<{ token: string }>('POST', '/authenticate', { email, password })
+export const register = (username: string, email: string, password: string) =>
+  request<{ token: string }>('POST', '/register', { username, email, password })
 export const getCatalog = () => request<Catalog>('GET', '/3ed/catalog')
 export const listTables = () => request<{ open: TableSummary[]; mine: TableSummary[] }>('GET', '/3ed/tables')
 

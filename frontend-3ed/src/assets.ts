@@ -4,18 +4,6 @@ const cdnUrl = 'https://assets.arkhamhorror.app'
 const envHost = import.meta.env.VITE_ASSET_HOST
 export const assetHost = ref<string>(envHost !== undefined ? envHost : cdnUrl)
 
-// the API's site settings name the asset host the main app uses; a null keeps ours
-export async function loadAssetHost() {
-  try {
-    const r = await fetch('/api/v1/site-settings')
-    if (!r.ok) return
-    const j = (await r.json()) as { assetHost?: string | null }
-    if (j.assetHost != null) assetHost.value = j.assetHost
-  } catch {
-    // keep the build-time host
-  }
-}
-
 // every third-edition image goes through here: img('cards/items/x.webp')
 export const img = (path: string) => `${assetHost.value}/img/ah3e/${path}`
 

@@ -76,7 +76,7 @@ type InvestigatorId = keyof typeof starting
 const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
 type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack' | 'Evade' | 'Ward' | 'Research'
   | 'RevealRitualMarker' | 'StopRitual' | 'ErectProtectiveWard' | 'MoveToFuture' | 'PrepareElderSign'
-  | 'OpenLuggage' | 'TrustFund'
+  | 'OpenLuggage' | 'TrustFund' | 'UseFirstAidKit' | 'UseGrimmsFairyTales'
 interface MoveState {
   investigator: InvestigatorId
   remaining: number
@@ -176,6 +176,7 @@ type Command =
   | { tag: 'OfferRexFocus'; contents: 'test' | 'encounter' }
   | { tag: 'GainRexFocus'; contents: Skill }
   | { tag: 'ToggleTestAsset'; contents: number }
+  | { tag: 'RecoverWithItem'; contents: [HarmStat, number | null] }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
   | { tag: 'FlipDejaVu' | 'FinishDejaVu' }
@@ -1737,14 +1738,7 @@ function promptRecovery(game: AzathothGame, investigator: Investigator, effect: 
     recoverEncounterTarget(game, investigator, null)
     return
   }
-  const [health, sanity] = recoveryAmounts(effect)
-  const hurt = (target: { damage: number; horror: number }) =>
-    (health > 0 && target.damage > 0) || (sanity > 0 && target.horror > 0)
-  const targets: (number | null)[] = hurt(investigator) ? [null] : []
-  for (const id of investigator.assets) {
-    if ((coreCard(game, id)?.deck === 'ally' || ['stray-cat', 'stray-dog', 'daniel-chesterfield'].includes(game.cards[id])) &&
-      hurt(game.assets[id])) targets.push(id)
-  }
+  const targets = injuredRecoveryTargets(game, investigator, recoveryAmounts(effect))
   if (targets.length < 2) {
     if (targets.length === 0) advanceEncounter(game, investigator)
     else recoverEncounterTarget(game, investigator, targets[0])
@@ -1756,11 +1750,26 @@ function promptRecovery(game: AzathothGame, investigator: Investigator, effect: 
   ))
 }
 
+function injuredRecoveryTargets(game: AzathothGame, investigator: Investigator, [health, sanity]: readonly [number, number]) {
+  const hurt = (target: { damage: number; horror: number }) =>
+    (health > 0 && target.damage > 0) || (sanity > 0 && target.horror > 0)
+  const targets: (number | null)[] = hurt(investigator) ? [null] : []
+  for (const id of investigator.assets) {
+    if ((coreCard(game, id)?.deck === 'ally' || ['stray-cat', 'stray-dog', 'daniel-chesterfield'].includes(game.cards[id])) &&
+      hurt(game.assets[id])) targets.push(id)
+  }
+  return targets
+}
+
 function recoverEncounterTarget(game: AzathothGame, investigator: Investigator, card: number | null) {
   const effect = game.encounterEffects?.[0]
   if (effect?.kind !== 'recover' && effect?.kind !== 'recover-both') throw new Error('Missing recovery')
+  recoverHarm(game, investigator, card, recoveryAmounts(effect))
+  advanceEncounter(game, investigator)
+}
+
+function recoverHarm(game: AzathothGame, investigator: Investigator, card: number | null, [health, sanity]: readonly [number, number]) {
   const target = card === null ? investigator : game.assets[card]
-  const [health, sanity] = recoveryAmounts(effect)
   const healed = Math.min(health, target.damage)
   const calmed = Math.min(sanity, target.horror)
   target.damage -= healed
@@ -1768,7 +1777,6 @@ function recoverEncounterTarget(game: AzathothGame, investigator: Investigator, 
   const name = card === null ? '@' + investigator.id : cardName(game.cards[card])
   if (healed > 0) game.log.push(name + ' recovers ' + healed + ' damage')
   if (calmed > 0) game.log.push(name + ' recovers ' + calmed + ' horror')
-  advanceEncounter(game, investigator)
 }
 
 function promptPurchase(game: AzathothGame, investigator: Investigator, effect: Extract<EncounterEffect, {kind: 'buy'}>) {
@@ -2266,6 +2274,10 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
   }
   const restricted = hasRestrictingMonster(game, investigator)
   const actions: Action[] = restricted ? [] : ['GatherResources', 'Move']
+  if (!restricted && investigator.assets.some(card => game.cards[card] === 'first-aid-kit') &&
+    injuredRecoveryTargets(game, investigator, [1, 0]).length) actions.push('UseFirstAidKit')
+  if (!restricted && investigator.assets.some(card => game.cards[card] === 'grimms-fairy-tales') &&
+    injuredRecoveryTargets(game, investigator, [0, 1]).length) actions.push('UseGrimmsFairyTales')
   if (investigator.id === 'jenny-barnes' && investigator.money < 3) actions.push('TrustFund')
   if (!restricted && investigator.clues > 0) actions.push('Research')
   if (!restricted && investigator.assets.some(card => game.cards[card] === 'abandoned-luggage')) actions.push('OpenLuggage')
@@ -2292,6 +2304,8 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
     MoveToFuture: 'Move to the future', PrepareElderSign: 'Prepare the Elder Sign ritual',
     OpenLuggage: 'Abandoned Luggage: test observation to open it',
     TrustFund: 'Trust Fund: gain $3',
+    UseFirstAidKit: 'First Aid Kit: recover one health',
+    UseGrimmsFairyTales: "Grimms' Fairy Tales: recover one sanity",
   }
   ask(game, 'Choose an action', [
     ...actions.filter(action => !investigator.performed.includes(action)).map(action => {
@@ -2912,6 +2926,29 @@ function dispatch(game: AzathothGame, command: Command) {
       const amount = dressed ? 5 : 3
       investigator.money += amount
       game.log.push('@' + investigator.id + ' gains $' + amount + ' from Trust Fund')
+      actionTurn(game, investigator)
+      break
+    }
+    case 'UseFirstAidKit':
+    case 'UseGrimmsFairyTales': {
+      perform(investigator, command.tag)
+      const stat = command.tag === 'UseFirstAidKit' ? 'damage' : 'horror'
+      const amounts = stat === 'damage' ? [1, 0] as const : [0, 1] as const
+      const targets = injuredRecoveryTargets(game, investigator, amounts)
+      if (targets.length === 1) {
+        recoverHarm(game, investigator, targets[0], amounts)
+        actionTurn(game, investigator)
+      } else {
+        ask(game, 'Choose who recovers', targets.map(id => id === null
+          ? choice('InvestigatorLabel', investigator.id, { tag: 'RecoverWithItem', contents: [stat, null] })
+          : choice('CardLabel', id, { tag: 'RecoverWithItem', contents: [stat, id] }),
+        ))
+      }
+      break
+    }
+    case 'RecoverWithItem': {
+      const [stat, card] = command.contents
+      recoverHarm(game, investigator, card, stat === 'damage' ? [1, 0] : [0, 1])
       actionTurn(game, investigator)
       break
     }

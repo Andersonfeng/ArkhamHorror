@@ -72,6 +72,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 37. Added Rex Murphy and both starting choices, including the Family Curse success threshold, condition restrictions and extra focus. Research rolls and rerolls honor It All Comes Together. Added two-hand equipment selection for supported attack, research, ward and evade assets. Normal moves can buy up to two steps, while Gabriel and Motorcycle provide three free steps and one optional paid step. Added Pocket Watch actions, Rabbit's Foot rerolls and the self-protection of Bulletproof Vest and Elder Sign Amulet. The seeded natural-start loss remains covered through the lobby. The available victory tests begin from controlled scenario states.
 
+38. Added the First Aid Kit and Grimms' Fairy Tales component actions, including selecting an injured investigator or ally in solo play and using one action. The TypeScript tests cover healing an ally through the regular action menu.
+
 ## Next dependency chain
 
 Extend the Core Set investigator roster, including starting possessions and investigator reactions, so the round-end replacement path can run to the actual no-investigators-remain outcome. Add seeded win traces and compare setup and runtime traces with `AH3e.Engine.Setup` and `AH3e.Engine.Run` before treating the scenario as equivalent.

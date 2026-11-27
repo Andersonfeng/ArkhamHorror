@@ -96,6 +96,25 @@ test('an attack restores the selected equipment and enforces the two-hand limit'
   assert.equal(game.test.dice.length, 4)
 })
 
+test('First Aid Kit is an action and can recover a damaged ally', () => {
+  const { game } = actionFixture([], state => {
+    const investigator = state.investigators['agnes-baker']
+    investigator.damage = 1
+    for (const code of ['first-aid-kit', 'leland-williams']) {
+      const card = Number(Object.keys(state.cards).find(id => state.cards[id] === code))
+      investigator.assets.push(card)
+      state.assets[card] = { card, owner: investigator.id, damage: Number(code === 'leland-williams'), horror: 0, flipped: false }
+    }
+  })
+  const investigator = game.investigators['agnes-baker']
+  const ally = investigator.assets.find(card => game.cards[card] === 'leland-williams')
+  choose(game, 'UseFirstAidKit')
+  choose(game, 'RecoverWithItem', ally)
+  assert.equal(investigator.damage, 1)
+  assert.equal(game.assets[ally].damage, 0)
+  assert.equal(investigator.actionsTaken, 1)
+})
+
 test('an old replacement pause can continue with Tommy and the correct starting loadout', () => {
   let game = newAzathothGame(1, '1')
   for (let step = 0; step < 200 && game.status === 'InProgress'; step++) {

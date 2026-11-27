@@ -745,6 +745,78 @@ test('an older save paused at Déjà Vu continues without placing doom twice', (
   assert.equal(game.activeToken, 'BlankToken')
 })
 
+function startAwakening() {
+  const game = startMythos('ReadHeadlineToken')
+  game.codex = game.codex.filter(entry => entry.number !== 3)
+  addCodexFixture(game, 5, false)
+  addCodexFixture(game, 4, true)
+  addCodexFixture(game, 6, false)
+  addCodexFixture(game, 7, false)
+  game.board.spaces['black-cave'].markers = [{ color: 'white', faceUp: false }]
+  game.sheetDoom = 6
+  game.coreDrawPiles.headline = []
+  game.cup = ['BlankToken']
+  choose(game, 'ResolveMythosToken')
+  return game
+}
+
+test('seven doom awakens Azathoth and the Elder Sign action can win in The Future', () => {
+  let game = startAwakening()
+  assert.equal(game.sheetDoom, 7)
+  assert.deepEqual(game.cup, ['BlankToken', 'SpreadDoomToken', 'GateBurstToken'])
+  assert.deepEqual(game.board.spaces['train-station'].markers, [{ color: 'red', faceUp: true }])
+  assert.deepEqual(game.board.spaces['black-cave'].markers, [])
+  assert.equal(game.board.spaces['the-future'], undefined)
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'ArchiveCodex')
+  game.cup = ['BlankToken']
+  choose(game, 'AddFuture')
+  assert.deepEqual(game.codex.map(entry => entry.number), [2, 8, 9])
+  assert.equal(game.board.spaces['the-future'].kind.tag, 'SpecialSpace')
+  assert.equal(game.board.borders['the-future'], undefined)
+  game.investigators['agnes-baker'].space = 'train-station'
+  game.sheetClues = 1
+  game.codex.find(entry => entry.number === 8).tokens.clues = 4
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'MoveToFuture')
+  assert.equal(game.investigators['agnes-baker'].space, 'the-future')
+  choose(game, 'PrepareElderSign')
+  assert.equal(game.test.skill, 'Lore')
+  assert.equal(game.test.modifier, -2)
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(game.sheetClues, 0)
+  assert.equal(game.codex.find(entry => entry.number === 8).tokens.clues, 5)
+  assert.ok(game.codex.find(entry => entry.number === 9).flipped)
+  assert.equal(game.status, 'Won')
+  assert.deepEqual(game.queue, [])
+})
+
+test('The Future encounter deals horror and thirteen doom ends play with Blind Chaos', () => {
+  const game = startAwakening()
+  choose(game, 'ArchiveCodex')
+  game.cup = ['BlankToken']
+  choose(game, 'AddFuture')
+  game.cup = ['ReadHeadlineToken']
+  const investigator = game.investigators['agnes-baker']
+  investigator.space = 'the-future'
+  game.monsters = {}
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'EndTurn')
+  assert.equal(investigator.horror, 2)
+  assert.equal(game.phase, 'MythosPhase')
+  assert.equal(game.activeToken, 'ReadHeadlineToken')
+  game.sheetDoom = 12
+  choose(game, 'ResolveMythosToken')
+  assert.equal(game.sheetDoom, 13)
+  assert.equal(game.status, 'Lost')
+  assert.deepEqual(game.queue, [])
+  assert.deepEqual(azathothView(game).game.status, { tag: 'Lost', contents: 'Blind Chaos' })
+  assert.ok(game.codex.find(entry => entry.number === 9).flipped)
+})
+
 test('Gate Burst shuffles the revealed event with the discard and asks where to place doom', () => {
   const game = startMythos('GateBurstToken')
   const [card, ...rest] = game.scenarioEvents.deck

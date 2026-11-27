@@ -11,7 +11,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Time Unstuck seven-doom threshold", "Azathoth Awakens, the future, and remaining endings", "Generalized state triggers, codex acknowledgement timing, multiplayer displacement, and Haskell parity"]
+    "remaining": ["Generalized state triggers and exact codex acknowledgement timing", "Multiplayer displacement and turn handling", "Haskell reference traces for the three endings"]
   },
   "backend/ah3e/library/AH3e/Content/Core/Investigators.hs": {
     "ts": ["backend-node/src/investigators.ts", "backend-node/src/azathoth.ts"],

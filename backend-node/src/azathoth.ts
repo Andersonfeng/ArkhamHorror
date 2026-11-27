@@ -33,6 +33,8 @@ const cards = {
   'archive-5': ['Time Unstuck', 'archive/005'],
   'archive-6': ['Ritual Site', 'archive/006'],
   'archive-7': ['A Strange Barrier', 'archive/007'],
+  'archive-8': ['Azathoth Awakens!', 'archive/008'],
+  'archive-9': ['The Future', 'archive/009'],
   'street-05': ['Street 5/8', null],
   'northside-05': ['Northside 5/8', null],
   blessed: ['Blessed / Cursed', 'conditions/blessed'],
@@ -45,7 +47,7 @@ const anomalyCodes = Array.from({ length: 12 }, (_, index): AnomalyCode =>
 type InvestigatorId = keyof typeof starting
 const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
 type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack' | 'Evade' | 'Ward' | 'Research'
-  | 'RevealRitualMarker' | 'StopRitual' | 'ErectProtectiveWard'
+  | 'RevealRitualMarker' | 'StopRitual' | 'ErectProtectiveWard' | 'MoveToFuture' | 'PrepareElderSign'
 interface MoveState {
   investigator: InvestigatorId
   remaining: number
@@ -121,7 +123,10 @@ type Command =
   | { tag: 'ResearchClues'; contents: number }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
-  | { tag: 'FlipDejaVu' | 'FinishDejaVu' | 'ArchiveDejaVu' }
+  | { tag: 'FlipDejaVu' | 'FinishDejaVu' }
+  | { tag: 'ArchiveDejaVu' }
+  | { tag: 'AwakenAzathoth' | 'TurnAzathoth' | 'AddFuture' | 'BlindChaos' | 'ResolveFutureEncounter' }
+  | { tag: 'RemoveCodex' | 'ArchiveCodex'; contents: number }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -147,7 +152,7 @@ interface Investigator {
 
 export interface AzathothGame {
   scenario: typeof azathothCode
-  status: 'InProgress' | 'Preview complete' | 'Won'
+  status: 'InProgress' | 'Preview complete' | 'Won' | 'Lost'
   phase: 'SetupPhase' | 'ActionPhase' | 'MonsterPhase' | 'EncounterPhase' | 'MythosPhase'
   round: number
   seed?: string
@@ -214,7 +219,7 @@ export interface AzathothGame {
     modifier?: number
     attackTarget?: number
     evade?: boolean
-    scenarioAction?: { kind: 'Ward'; space: string } | { kind: 'Research' }
+    scenarioAction?: { kind: 'Ward'; space: string } | { kind: 'Research' | 'ElderSign' }
     step: 'DeterminePool' | 'ManipulateDice' | 'TestResolved'
     dice: { value: number }[]
   } | null
@@ -726,7 +731,7 @@ function defeatInvestigator(game: AzathothGame, investigator: Investigator, stat
 function continueAfterDefeat(game: AzathothGame) {
   if (game.phase === 'MonsterPhase') {
     game.queue = [{ tag: 'ContinueMonsterAttacks' }, ...(game.queue ?? [])]
-  } else if (game.phase === 'EncounterPhase') {
+  } else if (game.phase === 'EncounterPhase' && !game.queue?.some(command => command.tag === 'BeginMythosPhase')) {
     game.queue = [{ tag: 'BeginMythosPhase' }, ...(game.queue ?? [])]
   }
 }
@@ -744,6 +749,10 @@ function beginEncounter(game: AzathothGame, investigator: Investigator) {
     return
   }
   const space = game.board.spaces[investigator.space ?? '']
+  if (space?.id === 'the-future' && game.codex.some(card => card.number === 9)) {
+    game.queue = [{ tag: 'ResolveFutureEncounter' }, ...(game.queue ?? [])]
+    return
+  }
   const street = space?.kind.tag === 'StreetSpace'
   const type = space?.kind.contents
   const decks = prepareEncounterDecks(game)
@@ -1113,12 +1122,31 @@ function placeSheetDoom(game: AzathothGame) {
   game.sheetDoom++
   if (game.sheetDoom >= 3 && game.codex.some(card => card.number === 3 && !card.flipped)) {
     game.queue = [{ tag: 'FlipDejaVu' }, ...(game.queue ?? [])]
+  } else if (game.sheetDoom >= 7 && game.codex.some(card => card.number === 5 && !card.flipped) &&
+    !game.codex.some(card => card.number === 8)) {
+    game.queue = [{ tag: 'AwakenAzathoth' }, ...(game.queue ?? [])]
+  } else if (game.sheetDoom >= 13 && game.codex.some(card => card.number === 8 && card.flipped)) {
+    game.queue = [{ tag: 'BlindChaos' }, ...(game.queue ?? [])]
   }
+}
+
+function finishFuture(game: AzathothGame, status: 'Won' | 'Lost') {
+  const future = game.codex.find(card => card.number === 9)
+  if (future) future.flipped = true
+  game.status = status
+  game.queue = []
+  game.log.push(...(status === 'Won'
+    ? ['Lost in Time: Investigators win the game!', 'The investigators win']
+    : ['Blind Chaos: Investigators lose the game.', 'The investigators lose: Blind Chaos']))
 }
 
 function placeDoom(game: AzathothGame, id: string) {
   const space = game.board.spaces[id]
   if (!space) return
+  if (space.kind.tag === 'SpecialSpace') {
+    placeSheetDoom(game)
+    return
+  }
   if (space.kind.tag === 'StreetSpace') {
     const adjacent = Object.keys(game.board.borders[id] ?? {}).filter(key => game.board.spaces[key].neighborhood)
     if (adjacent.length === 1) placeDoom(game, adjacent[0])
@@ -1667,6 +1695,16 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
       }
       if (removed >= 2) investigator.remnants++
       if (removed > 0) game.log.push('@' + investigator.id + ' removes ' + removed + ' doom from ' + space.name)
+    } else if (scenarioAction.kind === 'ElderSign') {
+      const awakening = game.codex.find(card => card.number === 8 && card.flipped)
+      if (successes > 0 && game.sheetClues > 0 && awakening) {
+        game.sheetClues--
+        awakening.tokens.clues = (awakening.tokens.clues ?? 0) + 1
+        if (awakening.tokens.clues >= 5) {
+          finishFuture(game, 'Won')
+          return
+        }
+      }
     } else {
       const max = Math.min(successes, investigator.clues)
       if (max > 0) {
@@ -1817,10 +1855,14 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
       space.markers.some(marker => marker.color === 'blue') && game.sheetClues >= 5) actions.push('StopRitual')
     if (game.codex.some(card => card.number === 7 && card.flipped) &&
       space.markers.some(marker => marker.color === 'red') && game.sheetClues >= 3) actions.push('ErectProtectiveWard')
+    if (game.codex.some(card => card.number === 8 && card.flipped) &&
+      space.markers.some(marker => marker.color === 'red') && game.board.spaces['the-future']) actions.push('MoveToFuture')
+    if (space.id === 'the-future' && game.codex.some(card => card.number === 9)) actions.push('PrepareElderSign')
   }
   const componentLabels: Partial<Record<Action, string>> = {
     RevealRitualMarker: 'Profane Ritual', StopRitual: 'Stop the ritual',
     ErectProtectiveWard: 'Erect a protective ward over Arkham',
+    MoveToFuture: 'Move to the future', PrepareElderSign: 'Prepare the Elder Sign ritual',
   }
   ask(game, 'Choose an action', [
     ...actions.filter(action => !investigator.performed.includes(action)).map(action => {
@@ -2033,6 +2075,11 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'BeginMythosPhase':
       beginMythos(game)
       break
+    case 'ResolveFutureEncounter':
+      game.turn = null
+      game.queue = [{ tag: 'BeginMythosPhase' }, ...(game.queue ?? [])]
+      promptHarm(game, investigator, { source: 'The Future', damage: 0, horror: 2, resume: 'queue' }, 'damage')
+      break
     case 'DrawMythosToken':
       drawMythosToken(game)
       break
@@ -2097,11 +2144,14 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     case 'Ward':
     case 'Research':
+    case 'PrepareElderSign':
       perform(investigator, command.tag)
       game.test = {
         investigator: investigator.id, kind: { tag: 'OtherTest' },
-        skill: command.tag === 'Ward' ? 'Lore' : 'Observation',
-        scenarioAction: command.tag === 'Ward' ? { kind: 'Ward', space: investigator.space! } : { kind: 'Research' },
+        skill: command.tag === 'Research' ? 'Observation' : 'Lore',
+        modifier: command.tag === 'PrepareElderSign' ? -2 : 0,
+        scenarioAction: command.tag === 'Ward' ? { kind: 'Ward', space: investigator.space! }
+          : { kind: command.tag === 'Research' ? 'Research' : 'ElderSign' },
         step: 'DeterminePool', dice: [],
       }
       ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
@@ -2125,7 +2175,6 @@ function dispatch(game: AzathothGame, command: Command) {
       const streets = Object.values(game.board.spaces).filter(space => space.kind.tag === 'StreetSpace')
         .map(space => space.id).sort()
       const targets = closestSpaces(game.board.borders, investigator.space, streets)
-        .filter(target => target === investigator.space || shortestSteps(game.board.borders, investigator.space!, target).length > 0)
       if (!targets.length) break
       const [cultist] = revealCultists(game, 1)
       if (cultist === undefined) break
@@ -2142,14 +2191,65 @@ function dispatch(game: AzathothGame, command: Command) {
       addProfaneRitualIfReady(game)
       ask(game, 'Card 3 read', [choice('DoneLabel', 'Continue', { tag: 'ArchiveDejaVu' })])
       break
-    case 'ArchiveDejaVu': {
-      const entry = game.codex.find(card => card.number === 3)
+    case 'AwakenAzathoth': {
+      game.codex.push({ number: 8, card: addCard(game, 'archive-8'), flipped: false, tokens: {} })
+      game.cup.push('SpreadDoomToken', 'GateBurstToken')
+      let hasEpicenter = false
+      for (const space of Object.values(game.board.spaces)) {
+        space.markers = space.markers.filter(marker => marker.color === 'red')
+        for (const marker of space.markers) marker.faceUp = true
+        hasEpicenter ||= space.markers.length > 0
+      }
+      if (!hasEpicenter) game.board.spaces['train-station'].markers.push({ color: 'red', faceUp: true })
+      game.queue = [
+        ...[4, 6, 7].map<Command>(contents => ({ tag: 'RemoveCodex', contents })),
+        { tag: 'TurnAzathoth' }, { tag: 'AddFuture' }, { tag: 'RemoveCodex', contents: 5 },
+        ...(game.queue ?? []),
+      ]
+      break
+    }
+    case 'RemoveCodex': {
+      const entry = game.codex.find(card => card.number === command.contents)
+      if (!entry) break
+      if (entry.flipped) ask(game, 'Card ' + entry.number + ' read', [
+        choice('DoneLabel', 'Continue', { tag: 'ArchiveCodex', contents: entry.number }),
+      ])
+      else game.queue = [{ tag: 'ArchiveCodex', contents: entry.number }, ...(game.queue ?? [])]
+      break
+    }
+    case 'ArchiveDejaVu':
+    case 'ArchiveCodex': {
+      const number = command.tag === 'ArchiveDejaVu' ? 3 : command.contents
+      const entry = game.codex.find(card => card.number === number)
       if (entry) {
         game.archivedCodexCards = [entry.card, ...(game.archivedCodexCards ?? [])]
-        game.codex = game.codex.filter(card => card.number !== 3)
+        game.codex = game.codex.filter(card => card.number !== entry.number)
       }
       break
     }
+    case 'TurnAzathoth':
+      ask(game, 'Card 8 read', [choice('DoneLabel', 'Continue', { tag: 'AddFuture' })])
+      break
+    case 'AddFuture': {
+      const awakening = game.codex.find(card => card.number === 8)!
+      awakening.flipped = true
+      if (!game.codex.some(card => card.number === 9)) {
+        game.codex.push({ number: 9, card: addCard(game, 'archive-9'), flipped: false, tokens: {} })
+        const id = 'the-future'
+        game.board.spaces[id] = { id, name: 'The Future', kind: { tag: 'SpecialSpace' },
+          neighborhood: null, doom: 0, clues: 0, markers: [] }
+      }
+      if (game.sheetDoom >= 13) game.queue = [{ tag: 'BlindChaos' }, ...(game.queue ?? [])]
+      break
+    }
+    case 'BlindChaos':
+      finishFuture(game, 'Lost')
+      break
+    case 'MoveToFuture':
+      perform(investigator, command.tag)
+      enterSpace(game, investigator, 'the-future')
+      actionTurn(game, investigator)
+      break
     case 'RevealRitualMarker':
       perform(investigator, command.tag)
       revealRitualMarker(game, investigator)
@@ -2497,7 +2597,7 @@ export function azathothView(state: AzathothGame) {
     setAside: state.scenarioAnomalies?.setAside ?? [], removed: [],
   }
   return {
-    game: { ...state, decks },
+    game: { ...state, status: state.status === 'Lost' ? { tag: 'Lost', contents: 'Blind Chaos' } : state.status, decks },
     cardCodes: state.cards,
     cardNames: Object.fromEntries(Object.entries(state.cards).map(([id, code]) => [id, cardName(code)])),
     eventNeighborhoods: Object.fromEntries(Object.entries(state.cards).flatMap(([id, code]) =>

@@ -38,6 +38,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 20. Added solo attacks to the action menu, including while engaged. The seven scenario monsters supply their printed Strength modifiers. Storm of Spirits offers Lore with the same modifier. The shared dice flow carries the target through save and restore, deals one damage per success, and returns defeated monsters to the deck. Implemented printed remnants and the High Priest and Swift Byakhee rewards. Combat asset bonuses, reaction windows, and evade remain pending.
 
+21. Added solo evade using the lowest printed modifier among engaged monsters. Partial success asks which monster to exhaust and persists the remaining successes. Evading every engaged monster grants an additional action. Failing against Abyssal Servant releases the other engaged monsters and moves the servant and investigator one step toward the unstable space. Tests cover all three outcomes. Spell alternatives and generalized evade reactions remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

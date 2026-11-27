@@ -40,7 +40,7 @@ const anomalyCodes = Array.from({ length: 12 }, (_, index): AnomalyCode =>
 )
 type InvestigatorId = keyof typeof starting
 const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
-type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack'
+type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack' | 'Evade'
 interface MoveState {
   investigator: InvestigatorId
   remaining: number
@@ -111,6 +111,8 @@ type Command =
   | { tag: 'AttackMonster'; contents: number }
   | { tag: 'BeginAttackTest'; contents: [number, 'Strength' | 'Lore'] }
   | { tag: 'ByakheeMove'; contents: boolean }
+  | { tag: 'EvadeMonster'; contents: [number, number] }
+  | { tag: 'ServantDrag'; contents: [number, string] }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -130,6 +132,7 @@ interface Investigator {
   active: boolean
   delayed: boolean
   actionsTaken: number
+  bonusActions?: number
   performed: Action[]
 }
 
@@ -199,6 +202,7 @@ export interface AzathothGame {
     skill: Skill
     modifier?: number
     attackTarget?: number
+    evade?: boolean
     step: 'DeterminePool' | 'ManipulateDice' | 'TestResolved'
     dice: { value: number }[]
   } | null
@@ -1631,6 +1635,13 @@ function resolveEncounterTest(game: AzathothGame, investigator: Investigator) {
 }
 
 function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
+  if (game.test?.evade) {
+    const successes = game.encounterTestSuccesses ?? 0
+    game.test = null
+    game.encounterTestSuccesses = undefined
+    resolveEvade(game, investigator, successes)
+    return
+  }
   const target = game.test?.attackTarget
   if (target !== undefined) {
     resolveAttackDamage(game, investigator, target, game.encounterTestSuccesses ?? 0)
@@ -1656,6 +1667,55 @@ function beginAttackTest(game: AzathothGame, investigator: Investigator, card: n
   ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
     choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
   ])
+}
+
+function engagedMonsters(game: AzathothGame, investigator: Investigator) {
+  return Object.values(game.monsters).filter(monster =>
+    monster.state.tag === 'Engaged' && monster.state.contents.includes(investigator.id),
+  )
+}
+
+function exhaustEvadedMonster(game: AzathothGame, card: number) {
+  game.monsters[card].state = { tag: 'Exhausted' }
+  game.log.push(cardName(game.cards[card]) + ' is evaded')
+}
+
+function resolveEvade(game: AzathothGame, investigator: Investigator, successes: number) {
+  const engaged = engagedMonsters(game, investigator)
+  if (engaged.length && successes >= engaged.length) {
+    for (const monster of engaged) exhaustEvadedMonster(game, monster.card)
+    investigator.bonusActions = (investigator.bonusActions ?? 0) + 1
+  } else if (successes > 0 && engaged.length) {
+    ask(game, 'Choose a monster to evade', engaged.map(monster =>
+      choice('MonsterLabel', monster.card, { tag: 'EvadeMonster', contents: [monster.card, successes - 1] }),
+    ))
+    return
+  } else {
+    const servant = engaged.find(monster => game.cards[monster.card] === 'abyssal-servant')
+    if (servant) {
+      const steps = shortestSteps(game.board.borders, servant.space, unstableSpace(game))
+      if (steps.length > 1) {
+        ask(game, 'Choose where the servant drags you', steps.map(space =>
+          choice('SpaceLabel', space, { tag: 'ServantDrag', contents: [servant.card, space] }),
+        ))
+        return
+      }
+      servantDrag(game, investigator, servant.card, steps[0])
+      return
+    }
+  }
+  actionTurn(game, investigator)
+}
+
+function servantDrag(game: AzathothGame, investigator: Investigator, card: number, space?: string) {
+  for (const monster of engagedMonsters(game, investigator)) {
+    if (monster.card !== card) monster.state = { tag: 'Ready' }
+  }
+  if (space !== undefined) {
+    enterSpace(game, investigator, space)
+    moveMonster(game, investigator, card, space)
+  }
+  actionTurn(game, investigator)
 }
 
 function resolveAttackDamage(game: AzathothGame, investigator: Investigator, card: number, successes: number) {
@@ -1688,7 +1748,7 @@ function resolveAttackDamage(game: AzathothGame, investigator: Investigator, car
 }
 
 function actionTurn(game: AzathothGame, investigator: Investigator) {
-  if (investigator.actionsTaken >= 2) {
+  if (investigator.actionsTaken >= 2 + (investigator.bonusActions ?? 0)) {
     beginMonsterPhase(game, investigator)
     return
   }
@@ -1700,6 +1760,7 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
   const actions: Action[] = hasRestrictingMonster(game, investigator) ? [] : ['GatherResources', 'Move']
   if (skills.some(skill => !investigator.focus[skill])) actions.push('Focus')
   if (Object.values(game.monsters).some(monster => monster.space === investigator.space)) actions.push('Attack')
+  if (engagedMonsters(game, investigator).length) actions.push('Evade')
   ask(game, 'Choose an action', [
     ...actions.filter(action => !investigator.performed.includes(action)).map(action =>
       choice('ActionLabel', action + 'Action', { tag: action }),
@@ -1727,6 +1788,17 @@ function moveQuestion(game: AzathothGame, investigator: Investigator) {
   )
   choices.push(choice('DoneLabel', 'Finish moving', { tag: 'FinishMove' }))
   ask(game, 'Choose an adjacent space', choices)
+}
+
+function enterSpace(game: AzathothGame, investigator: Investigator, space: string) {
+  investigator.space = space
+  let stopped = false
+  for (const monster of Object.values(game.monsters)) {
+    if (monster.state.tag === 'Engaged' && monster.state.contents.includes(investigator.id) &&
+      monsterDefinition(game.cards[monster.card]).watcher) monster.space = space
+    if (engageOnArrival(game, investigator, monster.card)) stopped = true
+  }
+  return stopped
 }
 
 function perform(investigator: Investigator, action: Action) {
@@ -1810,6 +1882,7 @@ function dispatch(game: AzathothGame, command: Command) {
       investigator.active = true
       investigator.performed = []
       investigator.actionsTaken = 0
+      investigator.bonusActions = 0
       game.activatedMonsters = []
       game.attackedMonsters = []
       game.rumorIgnored = false
@@ -1893,6 +1966,29 @@ function dispatch(game: AzathothGame, command: Command) {
       ))
       break
     }
+    case 'Evade': {
+      perform(investigator, 'Evade')
+      const modifiers = engagedMonsters(game, investigator).map(monster =>
+        monsterDefinition(game.cards[monster.card]).evadeModifier,
+      )
+      game.test = {
+        investigator: investigator.id, kind: { tag: 'OtherTest' }, skill: 'Observation',
+        modifier: Math.min(...modifiers), evade: true, step: 'DeterminePool', dice: [],
+      }
+      ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
+        choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
+      ])
+      break
+    }
+    case 'EvadeMonster': {
+      const [card, remaining] = command.contents
+      exhaustEvadedMonster(game, card)
+      resolveEvade(game, investigator, remaining)
+      break
+    }
+    case 'ServantDrag':
+      servantDrag(game, investigator, ...command.contents)
+      break
     case 'AttackMonster': {
       const card = command.contents
       const monster = game.monsters[card]
@@ -1981,14 +2077,9 @@ function dispatch(game: AzathothGame, command: Command) {
       moveQuestion(game, investigator)
       break
     case 'MoveInvestigator': {
-      investigator.space = command.contents[1]
-      game.log.push('@' + investigator.id + ' moves to ' + game.board.spaces[investigator.space].name)
-      let stopped = false
-      for (const monster of Object.values(game.monsters)) {
-        if (monster.state.tag === 'Engaged' && monster.state.contents.includes(investigator.id) &&
-          monsterDefinition(game.cards[monster.card]).watcher) monster.space = investigator.space
-        if (engageOnArrival(game, investigator, monster.card)) stopped = true
-      }
+      const space = command.contents[1]
+      game.log.push('@' + investigator.id + ' moves to ' + game.board.spaces[space].name)
+      const stopped = enterSpace(game, investigator, space)
       game.moving = stopped ? 0 : game.moving - 1
       if (game.moving > 0) moveQuestion(game, investigator)
       else actionTurn(game, investigator)

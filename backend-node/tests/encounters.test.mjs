@@ -470,6 +470,75 @@ test('attack chooses a local monster, applies its modifier, and awards the High 
   assert.ok(game.questions[1].choices.some(choice => choice.messages[0].tag === 'Move'))
 })
 
+function engagedForEvade(codes) {
+  const game = newAzathothGame(1, '1')
+  choose(game, 'SelectInvestigator', 'agnes-baker')
+  choose(game, 'GainStartingPossession')
+  choose(game, 'ClearActiveCard')
+  choose(game, 'ClearActiveCard')
+  const cards = codes.map(code => {
+    const card = Object.keys(game.cards).map(Number).find(id => game.cards[id] === code)
+    game.monsterDeck = game.monsterDeck.filter(id => id !== card)
+    game.monsters[card] = {
+      card, space: 'train-station', state: { tag: 'Engaged', contents: ['agnes-baker'] }, damage: 0,
+    }
+    return card
+  })
+  choose(game, 'ClearActiveCard')
+  return { game, cards }
+}
+
+test('a partial evade persists its target choice and exhausts only that monster', () => {
+  const { game, cards: [stalker, priest] } = engagedForEvade(['hooded-stalker', 'high-priest'])
+  choose(game, 'Evade')
+  assert.equal(game.test.skill, 'Observation')
+  assert.equal(game.test.modifier, -1)
+  choose(game, 'RollEncounterTest')
+  assert.equal(game.test.dice.length, 1)
+  game.test.dice[0].value = 6
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  const restored = JSON.parse(JSON.stringify(game))
+  choose(restored, 'EvadeMonster', priest)
+  assert.equal(restored.monsters[priest].state.tag, 'Exhausted')
+  assert.equal(restored.monsters[stalker].state.tag, 'Engaged')
+  assert.equal(restored.investigators['agnes-baker'].bonusActions, 0)
+})
+
+test('evading all engaged monsters grants a third action', () => {
+  const { game, cards } = engagedForEvade(['robed-figure', 'occult-ritualist'])
+  choose(game, 'Evade')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.ok(cards.every(card => game.monsters[card].state.tag === 'Exhausted'))
+  choose(game, 'GatherResources')
+  assert.equal(game.investigators['agnes-baker'].actionsTaken, 2)
+  assert.equal(game.phase, 'ActionPhase')
+  assert.ok(game.questions[1].choices.some(option => option.messages[0].tag === 'Move'))
+})
+
+test('a failed evade against Abyssal Servant releases other monsters and drags the investigator', () => {
+  const { game, cards: [servant, stalker] } = engagedForEvade(['abyssal-servant', 'hooded-stalker'])
+  game.scenarioEvents.discard = [
+    Number(Object.keys(game.cards).find(id => game.cards[id] === 'aoa-event-14')),
+  ]
+  choose(game, 'Evade')
+  assert.equal(game.test.modifier, -2)
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 1 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  if (game.questions[1].choices[0].messages[0].tag === 'ServantDrag') choose(game, 'ServantDrag')
+  const investigator = game.investigators['agnes-baker']
+  assert.ok(Object.hasOwn(game.board.borders['train-station'], investigator.space))
+  assert.equal(game.monsters[servant].space, investigator.space)
+  assert.equal(game.monsters[servant].state.tag, 'Engaged')
+  assert.equal(game.monsters[stalker].space, 'train-station')
+  assert.equal(game.monsters[stalker].state.tag, 'Ready')
+})
+
 test('two acknowledged blank draws return the empty cup’s tokens and start a new round', () => {
   let game = startMythos('BlankToken')
   const investigator = game.investigators['agnes-baker']

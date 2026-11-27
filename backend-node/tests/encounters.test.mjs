@@ -4,7 +4,7 @@ import { answerAzathoth, azathothView, newAzathothGame, resumeActionPreview } fr
 import { azathothEvents } from '../src/azathoth-events.ts'
 import { eventEncounterRules } from '../src/encounters.ts'
 import { coreDrawCards } from '../src/core-draw-cards.ts'
-import { drawInt } from '../src/game-random.ts'
+import { drawInt, shuffleCards } from '../src/game-random.ts'
 import { headlineEffects } from '../src/headlines.ts'
 
 function choose(game, tag, contents) {
@@ -470,7 +470,7 @@ test('attack chooses a local monster, applies its modifier, and awards the High 
   assert.ok(game.questions[1].choices.some(choice => choice.messages[0].tag === 'Move'))
 })
 
-function engagedForEvade(codes) {
+function actionFixture(codes, beforeAction = () => {}) {
   const game = newAzathothGame(1, '1')
   choose(game, 'SelectInvestigator', 'agnes-baker')
   choose(game, 'GainStartingPossession')
@@ -484,12 +484,13 @@ function engagedForEvade(codes) {
     }
     return card
   })
+  beforeAction(game)
   choose(game, 'ClearActiveCard')
   return { game, cards }
 }
 
 test('a partial evade persists its target choice and exhausts only that monster', () => {
-  const { game, cards: [stalker, priest] } = engagedForEvade(['hooded-stalker', 'high-priest'])
+  const { game, cards: [stalker, priest] } = actionFixture(['hooded-stalker', 'high-priest'])
   choose(game, 'Evade')
   assert.equal(game.test.skill, 'Observation')
   assert.equal(game.test.modifier, -1)
@@ -506,7 +507,7 @@ test('a partial evade persists its target choice and exhausts only that monster'
 })
 
 test('evading all engaged monsters grants a third action', () => {
-  const { game, cards } = engagedForEvade(['robed-figure', 'occult-ritualist'])
+  const { game, cards } = actionFixture(['robed-figure', 'occult-ritualist'])
   choose(game, 'Evade')
   choose(game, 'RollEncounterTest')
   game.test.dice.forEach(die => { die.value = 6 })
@@ -520,7 +521,7 @@ test('evading all engaged monsters grants a third action', () => {
 })
 
 test('a failed evade against Abyssal Servant releases other monsters and drags the investigator', () => {
-  const { game, cards: [servant, stalker] } = engagedForEvade(['abyssal-servant', 'hooded-stalker'])
+  const { game, cards: [servant, stalker] } = actionFixture(['abyssal-servant', 'hooded-stalker'])
   game.scenarioEvents.discard = [
     Number(Object.keys(game.cards).find(id => game.cards[id] === 'aoa-event-14')),
   ]
@@ -537,6 +538,49 @@ test('a failed evade against Abyssal Servant releases other monsters and drags t
   assert.equal(game.monsters[servant].state.tag, 'Engaged')
   assert.equal(game.monsters[stalker].space, 'train-station')
   assert.equal(game.monsters[stalker].state.tag, 'Ready')
+})
+
+test('ward caps removal at local doom, awards a remnant, and clears an empty anomaly', () => {
+  const { game } = actionFixture([], state => {
+    const neighborhood = state.board.neighborhoods.northside
+    neighborhood.anomaly = true
+    for (const space of neighborhood.spaces) state.board.spaces[space].doom = 0
+    state.board.spaces['train-station'].doom = 2
+  })
+  choose(game, 'Ward')
+  assert.equal(game.test.skill, 'Lore')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(game.board.spaces['train-station'].doom, 0)
+  assert.equal(game.board.neighborhoods.northside.anomaly, false)
+  assert.equal(game.investigators['agnes-baker'].remnants, 1)
+})
+
+test('research persists the transfer choice and adds the Profane Ritual markers at three clues', () => {
+  const { game } = actionFixture([], state => {
+    state.investigators['agnes-baker'].clues = 3
+    state.sheetClues = 2
+  })
+  choose(game, 'Research')
+  assert.equal(game.test.skill, 'Observation')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  const restored = JSON.parse(JSON.stringify(game))
+  assert.deepEqual(restored.questions[1].choices.map(option => option.label.contents), [0, 1, 2])
+  const layout = shuffleCards(restored.seed, ['blue', 'red', 'white', 'white', 'white'])
+  choose(restored, 'ResearchClues', 1)
+  assert.equal(restored.sheetClues, 3)
+  assert.equal(restored.investigators['agnes-baker'].clues, 2)
+  const ritual = restored.codex.find(entry => entry.number === 4)
+  assert.equal(ritual.flipped, true)
+  assert.ok(restored.codex.some(entry => entry.number === 3))
+  assert.equal(restored.seed, layout.seed)
+  const locations = ['arkham-advertiser', 'black-cave', 'independence-square', 'unvisited-isle', 'velmas-diner']
+  assert.deepEqual(locations.map(id => restored.board.spaces[id].markers), layout.cards.map(color => [{ color, faceUp: false }]))
 })
 
 test('two acknowledged blank draws return the empty cup’s tokens and start a new round', () => {

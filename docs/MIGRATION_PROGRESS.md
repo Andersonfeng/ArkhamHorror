@@ -40,6 +40,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 21. Added solo evade using the lowest printed modifier among engaged monsters. Partial success asks which monster to exhaust and persists the remaining successes. Evading every engaged monster grants an additional action. Failing against Abyssal Servant releases the other engaged monsters and moves the servant and investigator one step toward the unstable space. Tests cover all three outcomes. Spell alternatives and generalized evade reactions remain pending.
 
+22. Added solo Ward and Research actions to the shared test flow. Ward caps doom removal at the tested space, awards a remnant for removing at least two doom and clears an anomaly when its neighborhood has zero doom. Research persists the transfer amount choice and triggers the first Déjà Vu objective at three sheet clues. The objective adds and flips Profane Ritual after assigning five seeded face-down markers to their printed spaces. Marker reveal, later codex effects and generalized reaction windows remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

@@ -29,6 +29,7 @@ const cards = {
   wrench: ['Wrench', 'starting/wrench'],
   'archive-2': ['Anomalies', 'archive/002'],
   'archive-3': ['Déjà Vu', 'archive/003'],
+  'archive-4': ['Profane Ritual', 'archive/004'],
   'street-05': ['Street 5/8', null],
   'northside-05': ['Northside 5/8', null],
   blessed: ['Blessed / Cursed', 'conditions/blessed'],
@@ -40,7 +41,7 @@ const anomalyCodes = Array.from({ length: 12 }, (_, index): AnomalyCode =>
 )
 type InvestigatorId = keyof typeof starting
 const skills: Skill[] = ['Lore', 'Influence', 'Observation', 'Strength', 'Will']
-type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack' | 'Evade'
+type Action = 'GatherResources' | 'Focus' | 'Move' | 'Attack' | 'Evade' | 'Ward' | 'Research'
 interface MoveState {
   investigator: InvestigatorId
   remaining: number
@@ -113,6 +114,7 @@ type Command =
   | { tag: 'ByakheeMove'; contents: boolean }
   | { tag: 'EvadeMonster'; contents: [number, number] }
   | { tag: 'ServantDrag'; contents: [number, string] }
+  | { tag: 'ResearchClues'; contents: number }
 
 type Choice = { label: { tag: string; contents: unknown }; messages: Command[] }
 type Question = { prompt: string; choices: Choice[] }
@@ -203,6 +205,7 @@ export interface AzathothGame {
     modifier?: number
     attackTarget?: number
     evade?: boolean
+    scenarioAction?: { kind: 'Ward'; space: string } | { kind: 'Research' }
     step: 'DeterminePool' | 'ManipulateDice' | 'TestResolved'
     dice: { value: number }[]
   } | null
@@ -1635,6 +1638,33 @@ function resolveEncounterTest(game: AzathothGame, investigator: Investigator) {
 }
 
 function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
+  const scenarioAction = game.test?.scenarioAction
+  if (scenarioAction) {
+    const successes = game.encounterTestSuccesses ?? 0
+    game.test = null
+    game.encounterTestSuccesses = undefined
+    if (scenarioAction.kind === 'Ward') {
+      const space = game.board.spaces[scenarioAction.space]
+      const removed = Math.min(successes, space.doom)
+      space.doom -= removed
+      const neighborhood = space.neighborhood && game.board.neighborhoods[space.neighborhood]
+      if (neighborhood && neighborhood.spaces.every(id => game.board.spaces[id].doom === 0)) {
+        neighborhood.anomaly = false
+      }
+      if (removed >= 2) investigator.remnants++
+      if (removed > 0) game.log.push('@' + investigator.id + ' removes ' + removed + ' doom from ' + space.name)
+    } else {
+      const max = Math.min(successes, investigator.clues)
+      if (max > 0) {
+        ask(game, 'Research clues', Array.from({ length: max + 1 }, (_, amount) =>
+          choice('AmountLabel', amount, { tag: 'ResearchClues', contents: amount }),
+        ))
+        return
+      }
+    }
+    actionTurn(game, investigator)
+    return
+  }
   if (game.test?.evade) {
     const successes = game.encounterTestSuccesses ?? 0
     game.test = null
@@ -1757,7 +1787,10 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
     ask(game, 'You are delayed', [choice('TextLabel', 'Stand up (skips this action)', { tag: 'StandUp' }), endTurn])
     return
   }
-  const actions: Action[] = hasRestrictingMonster(game, investigator) ? [] : ['GatherResources', 'Move']
+  const restricted = hasRestrictingMonster(game, investigator)
+  const actions: Action[] = restricted ? [] : ['GatherResources', 'Move']
+  if (!restricted && investigator.clues > 0) actions.push('Research')
+  if (!restricted && game.board.spaces[investigator.space ?? '']?.doom > 0) actions.push('Ward')
   if (skills.some(skill => !investigator.focus[skill])) actions.push('Focus')
   if (Object.values(game.monsters).some(monster => monster.space === investigator.space)) actions.push('Attack')
   if (engagedMonsters(game, investigator).length) actions.push('Evade')
@@ -1957,6 +1990,36 @@ function dispatch(game: AzathothGame, command: Command) {
       if (investigator.status === 'Defeated' || investigator.status === 'Devoured') {
         game.queue.unshift({ tag: 'ReplaceInvestigator' })
       }
+      break
+    case 'Ward':
+    case 'Research':
+      perform(investigator, command.tag)
+      game.test = {
+        investigator: investigator.id, kind: { tag: 'OtherTest' },
+        skill: command.tag === 'Ward' ? 'Lore' : 'Observation',
+        scenarioAction: command.tag === 'Ward' ? { kind: 'Ward', space: investigator.space! } : { kind: 'Research' },
+        step: 'DeterminePool', dice: [],
+      }
+      ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
+        choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
+      ])
+      break
+    case 'ResearchClues':
+      investigator.clues -= command.contents
+      game.sheetClues += command.contents
+      if (command.contents > 0) game.log.push('@' + investigator.id + ' researches ' + command.contents + ' clues')
+      if (game.sheetClues >= 3 && game.codex.some(card => card.number === 3 && !card.flipped) &&
+        !game.codex.some(card => card.number === 4)) {
+        const locations = ['arkham-advertiser', 'black-cave', 'independence-square', 'unvisited-isle', 'velmas-diner']
+        const { cards: colors, seed } = shuffleCards(game.seed!, ['blue', 'red', 'white', 'white', 'white'])
+        game.seed = seed
+        game.codex.push({ number: 4, card: addCard(game, 'archive-4'), flipped: true, tokens: {} })
+        for (const [index, space] of locations.entries()) {
+          game.board.spaces[space].markers.push({ color: colors[index], faceUp: false })
+        }
+        game.log.push('Profane Ritual is added to the codex')
+      }
+      actionTurn(game, investigator)
       break
     case 'Attack': {
       perform(investigator, 'Attack')
@@ -2279,6 +2342,6 @@ export function azathothView(state: AzathothGame) {
     monsterHealth: Object.fromEntries(Object.keys(state.monsters).map(id =>
       [id, monsterDefinition(state.cards[id]).health],
     )),
-    actionAllowance: Object.fromEntries(Object.keys(state.investigators).map(id => [id, 2])),
+    actionAllowance: Object.fromEntries(Object.values(state.investigators).map(i => [i.id, 2 + (i.bonusActions ?? 0)])),
   }
 }

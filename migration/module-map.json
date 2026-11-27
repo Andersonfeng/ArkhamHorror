@@ -6,6 +6,13 @@
     "tests": "passing",
     "remaining": ["Shared-rule parity for all event encounters", "Full encounter and other decks", "Codex effects and endings", "Complete scenario setup and seeded trace"]
   },
+  "backend/ah3e/library/AH3e/Content/Core/ApproachOfAzathothBehaviors.hs": {
+    "ts": ["backend-node/src/azathoth.ts", "backend-node/src/azathoth-board.ts"],
+    "status": "partial",
+    "runtime": "preview",
+    "tests": "passing",
+    "remaining": ["Profane Ritual reveal and cleanup", "Déjà Vu doom flip and Time Unstuck", "Ritual site, epicenter, future, and endings", "Shared state triggers and Haskell parity"]
+  },
   "backend/ah3e/library/AH3e/Content/Core/Investigators.hs": {
     "ts": ["backend-node/src/investigators.ts", "backend-node/src/azathoth.ts"],
     "status": "partial",

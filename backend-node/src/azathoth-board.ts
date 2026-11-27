@@ -32,7 +32,7 @@ export function azathothBoard() {
     neighborhood: string | null
     doom: number
     clues: number
-    markers: []
+    markers: { color: string; faceUp: boolean }[]
   }> = {}
   const neighborhoods: Record<string, {
     id: string; name: string; town: string; spaces: string[]

@@ -13,6 +13,10 @@ export const encounterSpecials = {
   'stray-dog': 'Stray Dog',
   performer: 'Performer',
   stevedore: 'Stevedore',
+  'ace-of-rods': 'Ace of Rods',
+  'clover-club-member': 'Clover Club Member',
+  'daniel-chesterfield': 'Daniel Chesterfield',
+  'the-moon': 'The Moon',
 } as const
 export type EncounterSpecial = keyof typeof encounterSpecials
 
@@ -21,6 +25,7 @@ export type EncounterEffect =
   | { kind: 'recover-both'; health: number; sanity: number; selfOnly?: boolean }
   | { kind: 'focus'; exceed?: boolean }
   | { kind: 'discard-focus' }
+  | { kind: 'craps' }
   | { kind: 'repeat-pay'; cost: EncounterCost; then: EncounterEffect[] }
   | { kind: 'test'; skill: Skill; modifier?: number; onPass?: EncounterEffect[]; onFail?: EncounterEffect[];
       onThreePlus?: EncounterEffect[]; reward?: 'remnant' | 'blessed' }
@@ -434,6 +439,48 @@ const focus: EncounterEffect = { kind: 'focus' }
 const focusExceed: EncounterEffect = { kind: 'focus', exceed: true }
 const recoverBoth = (amount: number): EncounterEffect => ({ kind: 'recover-both', health: amount, sanity: amount })
 const selfSanity = (amount: number): EncounterEffect => ({ kind: 'recover', harm: 'horror', amount, selfOnly: true })
+export const downtownEncounterRules = {
+  'downtown-01': {
+    'arkham-asylum': [selfSanity(2), pass('Observation', special('daniel-chesterfield'))],
+    'independence-square': [special('ace-of-rods')],
+    'la-bella-luna': [{ kind: 'craps' }],
+  },
+  'downtown-02': {
+    'arkham-asylum': [mayPay(money(1), sanity(3))],
+    'independence-square': [harmTest('Will', curio, 0, 1)],
+    'la-bella-luna': [{ kind: 'harm', damage: 2, horror: 0 }, ally],
+  },
+  'downtown-03': {
+    'arkham-asylum': [mayPay(money(1), sanity(3))],
+    'independence-square': [buy('Common')],
+    'la-bella-luna': [harmTest('Influence', threeDollars, 1, 0)],
+  },
+  'downtown-04': {
+    'arkham-asylum': [mayPay(money(1), focusExceed, focusExceed)],
+    'independence-square': [harmTest('Will', common, 0, 1)],
+    'la-bella-luna': [harmTest('Observation', threeDollars, 2, 0)],
+  },
+  'downtown-05': {
+    'arkham-asylum': [sanity(2), testOrPay('Influence', 'Spend $1', money(1), sanity(2))],
+    'independence-square': [buy('Curio', 1, undefined, true)],
+    'la-bella-luna': [threeDollars, { kind: 'test', skill: 'Observation', onFail: [{ kind: 'harm', damage: 2, horror: 0 }] }],
+  },
+  'downtown-06': {
+    'arkham-asylum': [mayPay(money(1), sanity(3))],
+    'independence-square': [mayPay(money(1), special('the-moon'))],
+    'la-bella-luna': [{ kind: 'test', skill: 'Influence', onPass: [threeDollars, blessed], onFail: [{ kind: 'lose-money', amount: 2 }] }],
+  },
+  'downtown-07': {
+    'arkham-asylum': [mayPay(money(2), selfSanity(3), blessed)],
+    'independence-square': [halfCommon],
+    'la-bella-luna': [harmTest('Influence', threeDollars, 2, 0)],
+  },
+  'downtown-08': {
+    'arkham-asylum': [sanity(2), mayPay(money(1), sanity(2))],
+    'independence-square': [harmTest('Will', blessed, 0, 1)],
+    'la-bella-luna': [special('clover-club-member'), pass('Influence', threeDollars)],
+  },
+} satisfies Record<string, Record<string, EncounterEffect[]>>
 const tradeChoice = (effect: EncounterEffect): EncounterEffect => ({ kind: 'choose', options: [
   { label: 'Spend $3', cost: money(3), effects: [effect] },
   { label: 'Spend one remnant', cost: remnant, effects: [effect] },

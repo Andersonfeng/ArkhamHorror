@@ -225,6 +225,49 @@ test('River Docks repeats the remnant trade across a save and stops when payment
   assert.equal(game.scenarioEvents.neighborhoods['merchant-district'].at(-1), card)
 })
 
+test('Downtown craps resolves each payout band using two seeded dice outside a test', () => {
+  const expected = new Map([[7, 8], [2, 0], [6, 3]])
+  for (let seed = 0; expected.size && seed < 200; seed++) {
+    const first = drawInt(String(seed), 1, 6)
+    const second = drawInt(first.seed, 1, 6)
+    const total = first.value + second.value
+    if (!expected.has(total)) continue
+    const game = encounterAt('la-bella-luna', 'downtown-01')
+    game.seed = String(seed)
+    game.cup = []
+    game.drawnTokens = []
+    choose(game, 'ResolveEncounter')
+    assert.equal(game.investigators['agnes-baker'].money, expected.get(total))
+    // The next round may advance without drawing a token from the empty cup.
+    assert.equal(game.seed, second.seed)
+    assert.equal(game.test, null)
+    expected.delete(total)
+  }
+  assert.equal(expected.size, 0)
+})
+
+test('Daniel Chesterfield resumes his reroll and grants a Dark Pact only once per round', () => {
+  let game = encounterAt('arkham-asylum', 'downtown-01')
+  game.cup = ['BlankToken', 'BlankToken']
+  const investigator = game.investigators['agnes-baker']
+  investigator.clues = 1
+  choose(game, 'ResolveEncounter')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'Research')
+  choose(game, 'RollEncounterTest')
+  choose(game, 'UseDanielChesterfield')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'RerollSpecialDie')
+  choose(game, 'FinishSpecialReroll')
+  assert.equal(game.investigators['agnes-baker'].assets.filter(id => game.cards[id].startsWith('dark-pact-')).length, 1)
+  assert.ok(!game.questions[1].choices.some(option => option.messages[0].tag === 'UseDanielChesterfield'))
+})
+
 test('Unvisited Isle grants two focus tokens above the limit after paying a Dark Pact', () => {
   const game = encounterAt('unvisited-isle', 'merchant-district-03')
   const investigator = game.investigators['agnes-baker']

@@ -60,6 +60,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 31. Added Merchant District's eight neighborhood cards and all 24 location branches. The shared interpreter supports repeat payments, discarding one focus, and gaining focus above the limit when printed. Performer and Stevedore join the Gather Resources reaction window and can resolve alongside Contraband Whiskey, with each option offered once per action. Tests cover the repeated remnant trade across save and restore and both extra focus tokens from the Dark Pact encounter.
 
+32. Added Downtown's eight cards and 24 branches, completing the ordinary encounter deck mappings for the five Approach of Azathoth neighborhoods. Implemented the two-die craps payout, the one-die Clover Club gathering reaction, The Moon's focus allowance, and the seeded reroll choices for Daniel Chesterfield and Ace of Rods. Tests cover the payout bands and save/restore during Daniel's reroll. Three other Core Set neighborhoods and reference traces remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

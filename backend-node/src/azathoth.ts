@@ -6,7 +6,7 @@ import { azathothMonsters, monsterDefinition, type AzathothMonsterCode } from '.
 import { coreDrawCards, type CoreDrawCode } from './core-draw-cards.ts'
 import { closestSpaces, shortestSteps } from './board-path.ts'
 import {
-  easttownEncounterRules, encounterSpecials, eventEncounterRules, merchantDistrictEncounterRules,
+  downtownEncounterRules, easttownEncounterRules, encounterSpecials, eventEncounterRules, merchantDistrictEncounterRules,
   northsideEncounterRules, rivertownEncounterRules, streetEncounterRules,
   type EncounterCost, type EncounterEffect, type EncounterSpecial, type Skill,
 } from './encounters.ts'
@@ -44,9 +44,10 @@ const cards = {
 } as const
 type StreetCardCode = keyof typeof streetEncounterRules
 const streetCodes = Object.keys(streetEncounterRules) as StreetCardCode[]
-const neighborhoodRules = { ...northsideEncounterRules, ...rivertownEncounterRules, ...easttownEncounterRules, ...merchantDistrictEncounterRules }
 const neighborhoodDeckRules = { northside: northsideEncounterRules, rivertown: rivertownEncounterRules,
-  easttown: easttownEncounterRules, 'merchant-district': merchantDistrictEncounterRules }
+  easttown: easttownEncounterRules, 'merchant-district': merchantDistrictEncounterRules, downtown: downtownEncounterRules }
+const neighborhoodRules = { ...northsideEncounterRules, ...rivertownEncounterRules, ...easttownEncounterRules,
+  ...merchantDistrictEncounterRules, ...downtownEncounterRules }
 type NeighborhoodCardCode = keyof typeof neighborhoodRules
 type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode | CoreDrawCode | DarkPactCode
   | StreetCardCode | NeighborhoodCardCode | EncounterSpecial
@@ -140,6 +141,11 @@ type Command =
   | { tag: 'TestGravedigger' | 'TestServerAtVelmas' | 'FinishGatherResources' }
   | { tag: 'TestMerchantTalent'; contents: 'stevedore' | 'performer' }
   | { tag: 'DiscardEncounterFocus'; contents: Skill }
+  | { tag: 'CloverClubGamble' }
+  | { tag: 'UseDanielChesterfield'; contents: number }
+  | { tag: 'UseAceOfRods'; contents: [number, Skill] }
+  | { tag: 'RerollSpecialDie'; contents: ['daniel-chesterfield' | 'ace-of-rods', number, number] }
+  | { tag: 'FinishSpecialReroll'; contents: 'daniel-chesterfield' | 'ace-of-rods' }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
   | { tag: 'FlipDejaVu' | 'FinishDejaVu' }
@@ -677,6 +683,8 @@ function nextAttack(game: AzathothGame, investigator: Investigator) {
 }
 
 function harmCapacity(game: AzathothGame, card: number, stat: HarmStat) {
+  if (game.cards[card] === 'daniel-chesterfield') return stat === 'damage' ? 3 : 1
+  if (game.cards[card] === 'the-moon') return stat === 'horror' ? 3 : 0
   if (game.cards[card] === 'stray-dog') return stat === 'damage' ? 3 : 1
   if (game.cards[card] === 'stray-cat') return stat === 'damage' ? 1 : 2
   if (game.cards[card] === 'contraband-whiskey') return stat === 'horror' ? 3 : 0
@@ -1440,6 +1448,16 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       investigator.money = Math.max(0, investigator.money - effect.amount)
       advanceEncounter(game, investigator)
       break
+    case 'craps': {
+      const first = rollDie(game).value
+      const second = rollDie(game).value
+      const total = first + second
+      game.log.push('@' + investigator.id + ' rolls ' + first + ' and ' + second + ' (' + total + ')')
+      if (total === 7 || total === 11) investigator.money += 5
+      else if (total === 2 || total === 3 || total === 12) investigator.money = Math.max(0, investigator.money - 3)
+      advanceEncounter(game, investigator)
+      break
+    }
     case 'rumor-discard-offer':
       if (investigator.clues > 0) {
         ask(game, 'Spend a clue to discard the rumor?', [
@@ -1547,7 +1565,7 @@ function matchesAssetType(game: AzathothGame, card: number, type: 'item' | 'spel
   if (def) return def.deck === type
   return type === 'spell' ? code === 'storm-of-spirits'
     : ['gabriel', 'wrench', 'ace-of-swords', 'heirloom-of-hyperborea', 'wooden-homunculus',
-      'abandoned-luggage', 'contraband-whiskey', 'service-piece'].includes(code)
+      'abandoned-luggage', 'contraband-whiskey', 'service-piece', 'ace-of-rods', 'the-moon'].includes(code)
 }
 
 function headlineDiscardCandidates(
@@ -1655,7 +1673,7 @@ function promptRecovery(game: AzathothGame, investigator: Investigator, effect: 
     (health > 0 && target.damage > 0) || (sanity > 0 && target.horror > 0)
   const targets: (number | null)[] = hurt(investigator) ? [null] : []
   for (const id of investigator.assets) {
-    if ((coreCard(game, id)?.deck === 'ally' || game.cards[id] === 'stray-cat' || game.cards[id] === 'stray-dog') &&
+    if ((coreCard(game, id)?.deck === 'ally' || ['stray-cat', 'stray-dog', 'daniel-chesterfield'].includes(game.cards[id])) &&
       hurt(game.assets[id])) targets.push(id)
   }
   if (targets.length < 2) {
@@ -1805,6 +1823,11 @@ function askForRerolls(game: AzathothGame, investigator: Investigator) {
     choices.push(choice('TextLabel', 'Stray Cat: discard to add two successes', { tag: 'UseStrayCat', contents: cat }))
   }
   if (game.test?.dice.length) {
+    const daniel = investigator.assets.find(card =>
+      game.cards[card] === 'daniel-chesterfield' && game.assets[card].usedInRound !== game.round,
+    )
+    if (daniel !== undefined) choices.push(choice('TextLabel', 'Daniel Chesterfield: reroll any number of dice, then gain a DARK PACT',
+      { tag: 'UseDanielChesterfield', contents: daniel }))
     const homunculus = investigator.assets.find(card =>
       game.cards[card] === 'wooden-homunculus' && game.assets[card].usedInRound !== game.round,
     )
@@ -1824,6 +1847,35 @@ function askForRerolls(game: AzathothGame, investigator: Investigator) {
     }))
   }
   ask(game, 'Modify your dice', choices)
+}
+
+function promptSpecialReroll(game: AzathothGame, investigator: Investigator, source: 'daniel-chesterfield' | 'ace-of-rods', left: number) {
+  if (left <= 0) {
+    finishSpecialReroll(game, investigator, source)
+    return
+  }
+  ask(game, 'Choose a die to reroll (' + left + ' left)', [
+    choice('DoneLabel', 'Done rerolling', { tag: 'FinishSpecialReroll', contents: source }),
+    ...game.test!.dice.map((die, index) =>
+      choice('DieLabel', [index, die.value], { tag: 'RerollSpecialDie', contents: [source, left, index] }),
+    ),
+  ])
+}
+
+function finishSpecialReroll(game: AzathothGame, investigator: Investigator, source: 'daniel-chesterfield' | 'ace-of-rods') {
+  if (source === 'daniel-chesterfield' && investigateCondition(game, investigator, true) === undefined) {
+    gainCondition(game, investigator, 'dark-pact')
+  }
+  finishReroll(game, investigator, source === 'ace-of-rods')
+}
+
+function finishReroll(game: AzathothGame, investigator: Investigator, spentFocus: boolean) {
+  if (spentFocus && investigator.assets.some(id => game.cards[id] === 'ace-of-swords')) {
+    ask(game, 'Ace of Swords: recover one sanity?', [
+      choice('TextLabel', 'Recover one sanity', { tag: 'AceOfSwords', contents: true }),
+      choice('DoneLabel', 'Skip', { tag: 'AceOfSwords', contents: false }),
+    ])
+  } else askForRerolls(game, investigator)
 }
 
 function discardAsset(game: AzathothGame, investigator: Investigator, card: number) {
@@ -2211,6 +2263,9 @@ function offerGatherReactions(game: AzathothGame, investigator: Investigator) {
     }
   }
   const whiskey = available('contraband-whiskey')
+  if (neighborhood === 'downtown' && investigator.money >= 2 && available('clover-club-member')) {
+    choices.push(choice('TextLabel', 'Clover Club Member: spend $2 to gamble', { tag: 'CloverClubGamble' }))
+  }
   if (whiskey && (neighborhood === 'merchant-district' || neighborhood === 'downtown')) {
     choices.push(choice('TextLabel', 'Contraband Whiskey: place one horror on it to gain $2',
       { tag: 'UseWhiskey', contents: whiskey }))
@@ -2657,16 +2712,25 @@ function dispatch(game: AzathothGame, command: Command) {
       game.usedGatherSources = [...(game.usedGatherSources ?? []), 'contraband-whiskey']
       offerGatherReactions(game, investigator)
       break
+    case 'CloverClubGamble': {
+      investigator.money -= 2
+      const amount = rollDie(game).value
+      investigator.money += amount
+      game.log.push('@' + investigator.id + ' rolls ' + amount + ' and gains $' + amount)
+      game.usedGatherSources = [...(game.usedGatherSources ?? []), 'clover-club-member']
+      offerGatherReactions(game, investigator)
+      break
+    }
     case 'Focus':
       perform(investigator, 'Focus')
       focusQuestion(game, investigator)
       break
     case 'FocusSkill': {
       const focused = Object.keys(investigator.focus) as Skill[]
-      const deputy = investigator.assets.some(card => game.cards[card] === 'deputy-of-arkham')
+      const assetBonus = investigator.assets.filter(card => ['deputy-of-arkham', 'the-moon'].includes(game.cards[card])).length
       const effect = game.encounterEffects?.[0]
       if (!(effect?.kind === 'focus' && effect.exceed) &&
-        focused.length >= (investigatorDefs[investigator.id].focusLimit ?? 0) + (deputy ? 1 : 0)) {
+        focused.length >= (investigatorDefs[investigator.id].focusLimit ?? 0) + assetBonus) {
         ask(game, 'Choose a focus token to replace', focused.map(skill =>
           choice('SkillLabel', skill, { tag: 'DropFocus', contents: [skill, command.contents] }),
         ))
@@ -2782,10 +2846,39 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'RollEncounterTest':
       rollEncounterTest(game, investigator)
       break
-    case 'SpendForReroll':
-      ask(game, 'Choose a die to reroll', game.test!.dice.map((die, index) =>
+    case 'SpendForReroll': {
+      const choices = game.test!.dice.map((die, index) =>
         choice('DieLabel', [index, die.value], { tag: 'RerollDie', contents: [command.contents, index] }),
-      ))
+      )
+      const ace = investigator.assets.find(card => game.cards[card] === 'ace-of-rods' &&
+        game.assets[card].usedInRound !== game.round)
+      if (command.contents.kind === 'focus' && ace !== undefined) {
+        choices.push(choice('TextLabel', 'Ace of Rods: reroll any number of dice instead',
+          { tag: 'UseAceOfRods', contents: [ace, command.contents.skill] }))
+      }
+      ask(game, 'Choose a die to reroll', choices)
+      break
+    }
+    case 'UseDanielChesterfield':
+      game.assets[command.contents].usedInRound = game.round
+      promptSpecialReroll(game, investigator, 'daniel-chesterfield', game.test!.dice.length)
+      break
+    case 'UseAceOfRods': {
+      const [card, skill] = command.contents
+      if (investigator.focus[skill] === 1) delete investigator.focus[skill]
+      else investigator.focus[skill]!--
+      game.assets[card].usedInRound = game.round
+      promptSpecialReroll(game, investigator, 'ace-of-rods', game.test!.dice.length)
+      break
+    }
+    case 'RerollSpecialDie': {
+      const [source, left, index] = command.contents
+      game.test!.dice[index] = rollDie(game)
+      promptSpecialReroll(game, investigator, source, left - 1)
+      break
+    }
+    case 'FinishSpecialReroll':
+      finishSpecialReroll(game, investigator, command.contents)
       break
     case 'HomunculusReroll': {
       const [card, all] = command.contents
@@ -2813,12 +2906,7 @@ function dispatch(game: AzathothGame, command: Command) {
       else if (investigator.focus[cost.skill] === 1) delete investigator.focus[cost.skill]
       else investigator.focus[cost.skill]!--
       game.test!.dice[index] = rollDie(game)
-      if (cost.kind === 'focus' && investigator.assets.some(id => game.cards[id] === 'ace-of-swords')) {
-        ask(game, 'Ace of Swords: recover one sanity?', [
-          choice('TextLabel', 'Recover one sanity', { tag: 'AceOfSwords', contents: true }),
-          choice('DoneLabel', 'Skip', { tag: 'AceOfSwords', contents: false }),
-        ])
-      } else askForRerolls(game, investigator)
+      finishReroll(game, investigator, cost.kind === 'focus')
       break
     }
     case 'AceOfSwords':

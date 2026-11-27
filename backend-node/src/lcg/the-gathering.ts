@@ -34,6 +34,13 @@ interface GatheringInvestigator {
   clues: number
 }
 
+export interface GatheringEnemy extends EncounterCard {
+  location: string
+  damage?: number
+  exhausted?: boolean
+  engaged?: boolean
+}
+
 const agendaCodes = ['01105', '01106', '01107'] as const
 const actCodes = ['01108', '01109', '01110'] as const
 const setAsideCodes = ['01116', '01117', '01113', '01114', '01115', '01112'] as const
@@ -66,7 +73,7 @@ export function setupTheGathering(difficulty: LcgDifficulty, investigators: read
     ...scenarioCard('01111'), revealed: true, shroud: 2, clues: 2 * investigators.length, connections: [],
   }
   const locations: Record<string, GatheringLocation> = { [study.id]: study }
-  const enemies: Record<string, EncounterCard & { location: string }> = {}
+  const enemies: Record<string, GatheringEnemy> = {}
   return {
     scenario: theGatheringId,
     difficulty,
@@ -76,6 +83,7 @@ export function setupTheGathering(difficulty: LcgDifficulty, investigators: read
     setAside: setAsideCodes.map(scenarioCard),
     actDeck: actCodes.map(scenarioCard),
     completedActs: [] as ScenarioCard[],
+    storyAssets: {} as Record<string, ScenarioCard & { location: string }>,
     agendaDeck: agendaCodes.map(scenarioCard),
     locations,
     enemies,
@@ -127,6 +135,33 @@ export function advanceTrapped(state: TheGatheringState, contributions: Readonly
   delete state.locations[study.id]
   state.completedActs.push(act)
   state.actDeck.shift()
+  return true
+}
+
+export function canAdvanceBarrier(state: TheGatheringState, contributions: Readonly<Record<string, number>>) {
+  if (state.actDeck[0]?.code !== '01109') return false
+  const hallway = Object.values(state.locations).find(location => location.code === '01112')
+  const payments = Object.entries(contributions)
+  return !!hallway && payments.every(([id, amount]) =>
+    Object.hasOwn(state.investigators, id) && state.investigators[id].location === hallway.id &&
+    Number.isSafeInteger(amount) && amount >= 0 && amount <= state.investigators[id].clues,
+  ) && payments.reduce((total, [, count]) => total + count, 0) === 3 * Object.keys(state.investigators).length
+}
+
+export function advanceBarrier(state: TheGatheringState, contributions: Readonly<Record<string, number>>) {
+  if (!canAdvanceBarrier(state, contributions)) return false
+  const hallway = Object.values(state.locations).find(location => location.code === '01112')!
+  const parlor = Object.values(state.locations).find(location => location.code === '01115')
+  const priest = state.setAside.find(card => card.code === '01116')
+  const lita = state.setAside.find(card => card.code === '01117')
+  if (!parlor || !priest || !lita) throw new Error('Missing Parlor, Ghoul Priest, or Lita Chantler')
+  for (const [id, amount] of Object.entries(contributions)) state.investigators[id].clues -= amount
+  parlor.revealed = true
+  parlor.blocked = false
+  state.storyAssets[lita.id] = { ...lita, location: parlor.id }
+  state.enemies[priest.id] = { ...priest, set: 'TheGathering', location: hallway.id }
+  state.setAside = state.setAside.filter(card => card.id !== priest.id && card.id !== lita.id)
+  state.completedActs.push(state.actDeck.shift()!)
   return true
 }
 

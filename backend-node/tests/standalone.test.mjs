@@ -195,6 +195,7 @@ test('opens a third-edition table, plays through monster activations, and resume
       await choose('FocusSkill', 'Lore')
       assert.equal(table.view.game.investigators['daniela-reyes'].money, 4)
       await choose('Move')
+      await choose('BeginVehicleMove', 'Ride Gabriel')
       await choose('MoveInvestigator', 'northside--downtown')
       await choose('FinishMove')
       assert.equal(table.view.game.investigators['daniela-reyes'].space, 'northside--downtown')

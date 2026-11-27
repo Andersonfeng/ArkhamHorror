@@ -70,6 +70,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 36. Added Michael McGlen to solo setup and replacement with Chicago Typewriter and the O'Bannion Member or Ol' Boiler choice. The Typewriter contributes Strength dice, O'Bannion Member offers a paid-out Strength test after gathering, and Ol' Boiler can damage a monster and itself after a move that leaves Michael engaged. Out for Revenge offers recovery or focus after an attack defeats a monster. Tests cover gathering, the attack reaction across serialization, and the post-move damage. Shared reaction parity remains pending.
 
+37. Added Rex Murphy and both starting choices, including the Family Curse success threshold, condition restrictions and extra focus. Research rolls and rerolls honor It All Comes Together. Added two-hand equipment selection for supported attack, research, ward and evade assets. Normal moves can buy up to two steps, while Gabriel and Motorcycle provide three free steps and one optional paid step. Added Pocket Watch actions, Rabbit's Foot rerolls and the self-protection of Bulletproof Vest and Elder Sign Amulet. The seeded natural-start loss remains covered through the lobby. The available victory tests begin from controlled scenario states.
+
 ## Next dependency chain
 
 Extend the Core Set investigator roster, including starting possessions and investigator reactions, so the round-end replacement path can run to the actual no-investigators-remain outcome. Add seeded win traces and compare setup and runtime traces with `AH3e.Engine.Setup` and `AH3e.Engine.Run` before treating the scenario as equivalent.

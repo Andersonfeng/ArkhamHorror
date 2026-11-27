@@ -18,7 +18,7 @@ import { headlineEffects, rumorReckoning } from './headlines.ts'
 import { darkPacts, isDarkPact, type DarkPactCode } from './dark-pacts.ts'
 
 export const azathothCode = 'approach-of-azathoth'
-export const azathothPreview = 'TypeScript preview · Solo Standard with partial Mythos resolution'
+export const azathothPreview = 'TypeScript preview · Core Set solo Standard'
 
 const starting = {
   'agnes-baker': ['heirloom-of-hyperborea', 'storm-of-spirits', 'flesh-ward'],
@@ -26,6 +26,7 @@ const starting = {
   'tommy-muldoon': ['becky', 'handcuffs', 'motorcycle'],
   'jenny-barnes': ['search-for-izzie', 'dressed-to-the-nines', 'jennys-twin-45s'],
   'michael-mcglen': ['chicago-typewriter', 'obannion-member', 'ol-boiler'],
+  'rex-murphy': ['search-for-the-truth', 'it-all-comes-together', 'overcome-all-odds'],
 } as const
 
 const cards = {
@@ -44,6 +45,10 @@ const cards = {
   'chicago-typewriter': ['Chicago Typewriter', 'starting/chicago-typewriter'],
   'obannion-member': ["O'Bannion Member", 'starting/obannion-member'],
   'ol-boiler': ["Ol' Boiler", 'starting/ol-boiler'],
+  'search-for-the-truth': ['Search for the Truth', 'starting/search-for-the-truth'],
+  'the-tower': ['The Tower', 'starting/the-tower'],
+  'it-all-comes-together': ['It All Comes Together', 'starting/it-all-comes-together'],
+  'overcome-all-odds': ['Overcome All Odds', 'starting/overcome-all-odds'],
   'archive-2': ['Anomalies', 'archive/002'],
   'archive-3': ['Déjà Vu', 'archive/003'],
   'archive-4': ['Profane Ritual', 'archive/004'],
@@ -80,7 +85,7 @@ interface MoveState {
   voluntary: boolean
   ignoringMonsters: boolean
 }
-type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' }
+type RerollCost = { kind: 'focus'; skill: Skill } | { kind: 'clue' } | { kind: 'free'; card: number }
 type SpecialRerollSource = 'daniel-chesterfield' | 'ace-of-rods' | 'dressed-to-the-nines' | 'search-for-izzie'
 type HarmStat = 'damage' | 'horror'
 type ReckoningSource = { tag: 'SourceScenario' } | { tag: 'SourceHeadline' | 'SourceCard'; contents: number }
@@ -168,6 +173,9 @@ type Command =
   | { tag: 'FinishSpecialReroll'; contents: SpecialRerollSource }
   | { tag: 'UseSearchForIzzie'; contents: number }
   | { tag: 'RerollForIzzie' }
+  | { tag: 'OfferRexFocus'; contents: 'test' | 'encounter' }
+  | { tag: 'GainRexFocus'; contents: Skill }
+  | { tag: 'ToggleTestAsset'; contents: number }
   | { tag: 'LeaveEpicenter'; contents: string }
   | { tag: 'ContinueActionTurn' | 'RemoveProfaneRitual' }
   | { tag: 'FlipDejaVu' | 'FinishDejaVu' }
@@ -244,6 +252,7 @@ export interface AzathothGame {
   moving: number
   bonusFocus: boolean
   motorcyclePaidStep?: boolean
+  remainingPaidMoveSteps?: number
   movingForAction?: boolean
   revengeAfterMove?: boolean
   usedGatherSources?: (EncounterSpecial | 'obannion-member')[]
@@ -275,6 +284,8 @@ export interface AzathothGame {
     attackTarget?: number
     evade?: boolean
     bonusSuccesses?: number
+    chosenAssets?: number[]
+    assetDice?: number
     scenarioAction?: { kind: 'Ward'; space: string } | { kind: 'Research' | 'ElderSign' | 'Gravedigger' | 'ServerAtVelmas' }
       | { kind: 'OpenLuggage'; card: number }
       | { kind: 'MerchantTalent'; code: 'stevedore' | 'performer' | 'obannion-member' }
@@ -439,6 +450,7 @@ function prepareConditions(game: AzathothGame) {
 }
 
 function gainCondition(game: AzathothGame, investigator: Investigator, kind: 'blessed' | 'cursed' | 'dark-pact') {
+  if (investigator.id === 'rex-murphy' && kind !== 'dark-pact') return
   const condition = investigateCondition(game, investigator, kind === 'dark-pact')
   if (condition !== undefined) {
     if (kind !== 'dark-pact' && game.assets[condition].flipped !== (kind === 'cursed')) {
@@ -768,8 +780,19 @@ function continueHarm(game: AzathothGame, investigator: Investigator, plan: Harm
     promptHarm(game, investigator, plan, 'horror')
     return
   }
-  if (plan.damageTo) game.assets[plan.damageTo[0]].damage += plan.damageTo[1]
-  if (plan.horrorTo) game.assets[plan.horrorTo[0]].horror += plan.horrorTo[1]
+  for (const kind of ['damage', 'horror'] as const) {
+    const assignment = kind === 'damage' ? plan.damageTo : plan.horrorTo
+    if (!assignment) continue
+    const [card, amount] = assignment
+    const asset = game.assets[card]
+    const protectiveCode = kind === 'damage' ? 'bulletproof-vest' : 'elder-sign-amulet'
+    const prevents = amount >= 2 && asset.usedInRound !== game.round && game.cards[card] === protectiveCode
+    if (prevents) {
+      asset.usedInRound = game.round
+      game.log.push(cardName(game.cards[card]) + ' prevents 1 ' + kind)
+    }
+    asset[kind] += amount - Number(prevents)
+  }
   const hit = new Set([plan.damageTo?.[0], plan.horrorTo?.[0]].filter(card => card !== undefined))
   for (const card of hit) {
     const asset = game.assets[card]
@@ -1350,6 +1373,11 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
         }
         game.encounter.gainedNeighborhoodClue = true
         game.log.push('@' + investigator.id + ' gains 1 clue from ' + neighborhood.name)
+        if (investigator.assets.some(card => game.cards[card] === 'search-for-the-truth')) {
+          investigator.money++
+          offerRexFocus(game, investigator, 'encounter')
+          break
+        }
       }
       game.encounterEffects!.shift()
       nextEncounterEffect(game, investigator)
@@ -1845,16 +1873,55 @@ function rollDie(game: AzathothGame) {
   return { value: roll.value }
 }
 
-function testPool(investigator: Investigator, effect: { skill: Skill; modifier?: number }) {
-  return Math.max(1, investigatorDefs[investigator.id].skills[effect.skill] + (effect.modifier ?? 0))
+function testPool(investigator: Investigator, effect: { skill: Skill; modifier?: number; assetDice?: number }) {
+  return Math.max(1, investigatorDefs[investigator.id].skills[effect.skill] + (effect.modifier ?? 0) + (effect.assetDice ?? 0))
+}
+
+const strengthWeapons: Partial<Record<CardCode, [dice: number, hands: number]>> = {
+  becky: [4, 2], 'chicago-typewriter': [4, 2], 'jennys-twin-45s': [3, 2], 'service-piece': [2, 1],
+  '38-revolver': [2, 1], '45-automatic': [3, 1], '45-thompson': [5, 2], knife: [1, 1],
+}
+
+function promptTestEquipment(game: AzathothGame, investigator: Investigator) {
+  const test = game.test!
+  const eligible = investigator.assets.flatMap(card => {
+    const code = game.cards[card]
+    if (test.attackTarget !== undefined && test.skill === 'Strength') {
+      const weapon = strengthWeapons[code as CardCode]
+      return weapon ? [{ card, dice: weapon[0], hands: weapon[1] }] : []
+    }
+    const kind = test.scenarioAction?.kind
+    if (kind === 'Research' && code === 'magnifying-glass') return [{ card, dice: 1, hands: 1 }]
+    if (kind === 'Research' && code === 'occult-scripture') return [{ card, dice: 2, hands: 1 }]
+    if (kind === 'Ward' && code === 'otherworld-codex') return [{ card, dice: 3, hands: 2 }]
+    if (kind === 'Ward' && code === 'secret-page') return [{ card, dice: 2, hands: 1 }]
+    if (test.evade && code === 'leather-coat') return [{ card, dice: 1, hands: 0 }]
+    return []
+  })
+  test.chosenAssets ??= eligible.filter(asset => asset.hands === 0).map(asset => asset.card)
+  const chosen = eligible.filter(asset => test.chosenAssets!.includes(asset.card))
+  const hands = chosen.reduce((sum, asset) => sum + asset.hands, 0)
+  test.assetDice = chosen.reduce((sum, asset) => sum + asset.dice, 0)
+  ask(game, 'Roll ' + testPool(investigator, test) + ' dice', [
+    choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
+    ...eligible.filter(asset => test.chosenAssets!.includes(asset.card) || hands + asset.hands <= 2)
+      .map(asset => choice('CardLabel', asset.card, { tag: 'ToggleTestAsset', contents: asset.card })),
+  ])
 }
 
 function rollEncounterTest(game: AzathothGame, investigator: Investigator) {
   const test = game.test
   if (!test) throw new Error('Missing test')
-  test.dice = Array.from({ length: testPool(investigator, test) }, () => rollDie(game))
+  test.dice = Array.from({ length: testPool(investigator, test) }, () => rollTestDie(game, investigator))
   test.step = 'ManipulateDice'
   askForRerolls(game, investigator)
+}
+
+function rollTestDie(game: AzathothGame, investigator: Investigator) {
+  const die = rollDie(game)
+  if (game.test?.scenarioAction?.kind === 'Research' &&
+    investigator.assets.some(card => game.cards[card] === 'it-all-comes-together')) die.value++
+  return die
 }
 
 function askForRerolls(game: AzathothGame, investigator: Investigator) {
@@ -1874,13 +1941,14 @@ function askForRerolls(game: AzathothGame, investigator: Investigator) {
     )
     if (daniel !== undefined) choices.push(choice('TextLabel', 'Daniel Chesterfield: reroll any number of dice, then gain a DARK PACT',
       { tag: 'UseDanielChesterfield', contents: daniel }))
-    const homunculus = investigator.assets.find(card =>
-      game.cards[card] === 'wooden-homunculus' && game.assets[card].usedInRound !== game.round,
-    )
-    if (game.test.attackTarget !== undefined && homunculus !== undefined) {
+    for (const card of investigator.assets) {
+      const code = game.cards[card]
+      if (game.assets[card].usedInRound === game.round ||
+        (code !== 'the-tower' && (code !== 'wooden-homunculus' || game.test.attackTarget === undefined))) continue
+      const name = cardName(code)
       choices.push(
-        choice('TextLabel', 'Wooden Homunculus: reroll one die', { tag: 'HomunculusReroll', contents: [homunculus, false] }),
-        choice('TextLabel', 'Wooden Homunculus: reroll all dice', { tag: 'HomunculusReroll', contents: [homunculus, true] }),
+        choice('TextLabel', name + ': reroll one die', { tag: 'HomunculusReroll', contents: [card, false] }),
+        choice('TextLabel', name + ': reroll all dice', { tag: 'HomunculusReroll', contents: [card, true] }),
       )
     }
     for (const skill of skills) {
@@ -1891,6 +1959,11 @@ function askForRerolls(game: AzathothGame, investigator: Investigator) {
     if (investigator.clues > 0) choices.push(choice('TextLabel', 'Spend a clue to reroll a die', {
       tag: 'SpendForReroll', contents: { kind: 'clue' },
     }))
+    for (const card of investigator.assets) {
+      if (game.cards[card] === 'rabbits-foot' && game.assets[card].usedInRound !== game.round) {
+        choices.push(choice('CardLabel', card, { tag: 'SpendForReroll', contents: { kind: 'free', card } }))
+      }
+    }
   }
   ask(game, 'Modify your dice', choices)
 }
@@ -1949,13 +2022,15 @@ function resolveEncounterTest(game: AzathothGame, investigator: Investigator) {
   test.step = 'TestResolved'
   const blessed = investigator.assets.find(id => game.cards[id] === 'blessed')
   const cursed = blessed !== undefined && game.assets[blessed].flipped
-  const threshold = cursed ? 6 : blessed === undefined ? 5 : 4
+  const threshold = cursed || investigator.id === 'rex-murphy' ? 6 : blessed === undefined ? 5 : 4
   const successes = test.dice.filter(die => die.value >= threshold).length + (test.bonusSuccesses ?? 0)
   const passed = successes > 0
   game.encounterTestSuccesses = successes
   if (blessed !== undefined && passed === cursed) discardAsset(game, investigator, blessed)
   game.log.push('@' + investigator.id + (passed ? ' passes' : ' fails') + ' the ' + test.skill + ' test')
-  ask(game, passed ? 'Test passed' : 'Test failed', [choice('DoneLabel', 'Continue', { tag: 'ContinueEncounterTest' })])
+  const next: Command = !passed && investigator.id === 'rex-murphy'
+    ? { tag: 'OfferRexFocus', contents: 'test' } : { tag: 'ContinueEncounterTest' }
+  ask(game, passed ? 'Test passed' : 'Test failed', [choice('DoneLabel', 'Continue', next)])
 }
 
 function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
@@ -2036,18 +2111,12 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
 }
 
 function beginAttackTest(game: AzathothGame, investigator: Investigator, card: number, skill: 'Strength' | 'Lore') {
-  const servicePiece = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'service-piece')
-  const heavyWeapon = skill === 'Strength' &&
-    investigator.assets.some(id => game.cards[id] === 'becky' || game.cards[id] === 'chicago-typewriter')
-  const twin45s = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'jennys-twin-45s')
-  const modifier = monsterDefinition(game.cards[card]).attackModifier + (heavyWeapon ? 4 : twin45s ? 3 : servicePiece ? 2 : 0)
+  const modifier = monsterDefinition(game.cards[card]).attackModifier
   game.test = {
     investigator: investigator.id, kind: { tag: 'OtherTest' }, skill, modifier,
     attackTarget: card, step: 'DeterminePool', dice: [],
   }
-  ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
-    choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
-  ])
+  promptTestEquipment(game, investigator)
 }
 
 function engagedMonsters(game: AzathothGame, investigator: Investigator) {
@@ -2158,6 +2227,7 @@ function offerRevenge(game: AzathothGame) {
 function finishMovement(game: AzathothGame, investigator: Investigator) {
   game.moving = 0
   game.motorcyclePaidStep = undefined
+  game.remainingPaidMoveSteps = undefined
   if (game.encounterEffects?.[0]?.kind === 'move-up-to') {
     advanceEncounter(game, investigator)
     return
@@ -2180,8 +2250,12 @@ function finishMovement(game: AzathothGame, investigator: Investigator) {
   actionTurn(game, investigator)
 }
 
+function actionAllowance(game: AzathothGame, investigator: Investigator) {
+  return 2 + (investigator.bonusActions ?? 0) + investigator.assets.filter(card => game.cards[card] === 'pocket-watch').length
+}
+
 function actionTurn(game: AzathothGame, investigator: Investigator) {
-  if (investigator.actionsTaken >= 2 + (investigator.bonusActions ?? 0)) {
+  if (investigator.actionsTaken >= actionAllowance(game, investigator)) {
     beginMonsterPhase(game, investigator)
     return
   }
@@ -2196,7 +2270,7 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
   if (!restricted && investigator.clues > 0) actions.push('Research')
   if (!restricted && investigator.assets.some(card => game.cards[card] === 'abandoned-luggage')) actions.push('OpenLuggage')
   if (!restricted && game.board.spaces[investigator.space ?? '']?.doom > 0) actions.push('Ward')
-  if (skills.some(skill => !investigator.focus[skill])) actions.push('Focus')
+  if (focusableSkills(game, investigator).length) actions.push('Focus')
   if (Object.values(game.monsters).some(monster => monster.space === investigator.space)) actions.push('Attack')
   if (engagedMonsters(game, investigator).length) actions.push('Evade')
   const space = game.board.spaces[investigator.space ?? '']
@@ -2229,27 +2303,46 @@ function actionTurn(game: AzathothGame, investigator: Investigator) {
 }
 
 function focusQuestion(game: AzathothGame, investigator: Investigator) {
-  const choices = skills.filter(skill => !investigator.focus[skill]).map(skill =>
+  const choices = focusableSkills(game, investigator).map(skill =>
     choice('SkillLabel', skill, { tag: 'FocusSkill', contents: skill }),
   )
   if (game.bonusFocus) choices.push(choice('DoneLabel', 'Skip', { tag: 'DeclineFocus' }))
   ask(game, 'Choose a skill to focus', choices)
 }
 
+function focusableSkills(game: AzathothGame, investigator: Investigator) {
+  const perSkill = investigator.assets.some(card => game.cards[card] === 'overcome-all-odds') ? 2 : 1
+  return skills.filter(skill => (investigator.focus[skill] ?? 0) < perSkill)
+}
+
+function offerRexFocus(game: AzathothGame, investigator: Investigator, resume: 'test' | 'encounter') {
+  const options = focusableSkills(game, investigator)
+  const next: Command = { tag: resume === 'test' ? 'ContinueEncounterTest' : 'AdvanceCardEffect' }
+  if (!options.length) {
+    game.queue = [next, ...(game.queue ?? [])]
+    return
+  }
+  ask(game, resume === 'test' ? 'Never Give Up: focus one skill' : 'Search for the Truth: focus one skill', [
+    choice('DoneLabel', 'Skip', next),
+    ...options.map(skill => choice('SkillLabel', skill, { tag: 'GainRexFocus', contents: skill }, next)),
+  ])
+}
+
 function moveQuestion(game: AzathothGame, investigator: Investigator) {
   const adjacent = Object.keys(game.board.borders[investigator.space ?? ''] ?? {})
     .filter(space => !isBlockedEpicenter(game, space))
   const effect = game.encounterEffects?.[0]
+  const paid = game.remainingPaidMoveSteps ?? Number(!!game.motorcyclePaidStep)
   const state: MoveState = {
     investigator: investigator.id, remaining: Math.max(0, game.moving - 1),
-    paidSteps: Number(game.moving === 0), maxPaidSteps: Number(!!game.motorcyclePaidStep),
+    paidSteps: Number(game.moving === 0), maxPaidSteps: paid,
     voluntary: true, ignoringMonsters: effect?.kind === 'move-up-to' && !!effect.ignoringMonsters,
   }
-  const choices = (game.moving || (game.motorcyclePaidStep && investigator.money > 0) ? adjacent : []).sort().map(id =>
+  const choices = (game.moving || (paid > 0 && investigator.money > 0) ? adjacent : []).sort().map(id =>
     choice('SpaceLabel', id, { tag: 'MoveInvestigator', contents: [state, id] }),
   )
   choices.push(choice('DoneLabel', 'Finish moving', { tag: 'FinishMove' }))
-  ask(game, 'Choose an adjacent space', choices)
+  ask(game, game.moving > 0 ? 'Choose an adjacent space' : 'Spend $1 to move one more space?', choices)
 }
 
 function enterSpace(game: AzathothGame, investigator: Investigator, space: string, ignoringMonsters = false) {
@@ -2400,6 +2493,7 @@ function dispatch(game: AzathothGame, command: Command) {
     game.log.push(investigatorDefs[id].name + ' joins the investigation')
     const [required, ...options] = starting[id]
     gainAsset(game, investigator, required)
+    if (id === 'rex-murphy') gainAsset(game, investigator, 'the-tower')
     ask(game, 'Choose a starting possession', options.map(code =>
       choice('CardCodesLabel', [cards[code][0], [code]], { tag: 'GainStartingPossession', contents: code }),
     ))
@@ -2553,9 +2647,7 @@ function dispatch(game: AzathothGame, command: Command) {
           : { kind: command.tag === 'Research' ? 'Research' : 'ElderSign' },
         step: 'DeterminePool', dice: [],
       }
-      ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
-        choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
-      ])
+      promptTestEquipment(game, investigator)
       break
     case 'OpenLuggage': {
       perform(investigator, command.tag)
@@ -2715,9 +2807,7 @@ function dispatch(game: AzathothGame, command: Command) {
         investigator: investigator.id, kind: { tag: 'OtherTest' }, skill: 'Observation',
         modifier: Math.min(...modifiers), evade: true, step: 'DeterminePool', dice: [],
       }
-      ask(game, 'Roll ' + testPool(investigator, game.test) + ' dice', [
-        choice('TextLabel', 'Roll dice', { tag: 'RollEncounterTest' }),
-      ])
+      promptTestEquipment(game, investigator)
       break
     }
     case 'EvadeMonster': {
@@ -2872,8 +2962,10 @@ function dispatch(game: AzathothGame, command: Command) {
       const focused = Object.keys(investigator.focus) as Skill[]
       const assetBonus = investigator.assets.filter(card => ['deputy-of-arkham', 'the-moon'].includes(game.cards[card])).length
       const effect = game.encounterEffects?.[0]
+      const limit = investigatorDefs[investigator.id].focusLimit
+      const count = Object.values(investigator.focus).reduce((total, held) => total + held, 0)
       if (!(effect?.kind === 'focus' && effect.exceed) &&
-        focused.length >= (investigatorDefs[investigator.id].focusLimit ?? 0) + assetBonus) {
+        limit !== null && count >= limit + assetBonus) {
         ask(game, 'Choose a focus token to replace', focused.map(skill =>
           choice('SkillLabel', skill, { tag: 'DropFocus', contents: [skill, command.contents] }),
         ))
@@ -2883,48 +2975,58 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     }
     case 'DropFocus':
-      delete investigator.focus[command.contents[0]]
+      discardFocus(investigator, command.contents[0])
       gainFocus(game, investigator, command.contents[1])
       break
-    case 'DiscardEncounterFocus': {
-      const count = investigator.focus[command.contents] ?? 0
-      if (count > 1) investigator.focus[command.contents] = count - 1
-      else delete investigator.focus[command.contents]
+    case 'OfferRexFocus':
+      offerRexFocus(game, investigator, command.contents)
+      break
+    case 'GainRexFocus':
+      addFocus(game, investigator, command.contents)
+      break
+    case 'DiscardEncounterFocus':
+      discardFocus(investigator, command.contents)
       advanceEncounter(game, investigator)
       break
-    }
     case 'DeclineFocus':
       game.bonusFocus = false
       actionTurn(game, investigator)
       break
-    case 'Move':
+    case 'Move': {
       perform(investigator, 'Move')
       game.movingForAction = true
-      if (investigator.assets.some(card => game.cards[card] === 'motorcycle')) {
+      const vehicle = investigator.assets.find(card => ['motorcycle', 'gabriel'].includes(game.cards[card]))
+      if (vehicle !== undefined) {
         ask(game, 'Move', [
           choice('TextLabel', 'Move normally', { tag: 'BeginVehicleMove', contents: false }),
-          choice('TextLabel', 'Ride the Motorcycle', { tag: 'BeginVehicleMove', contents: true }),
+          choice('TextLabel', game.cards[vehicle] === 'motorcycle' ? 'Ride the Motorcycle' : 'Ride Gabriel',
+            { tag: 'BeginVehicleMove', contents: true }),
         ])
         break
       }
       game.moving = 2
+      game.remainingPaidMoveSteps = 2
       moveQuestion(game, investigator)
       break
+    }
     case 'BeginVehicleMove':
-      game.motorcyclePaidStep = command.contents
       game.moving = command.contents ? 3 : 2
+      game.remainingPaidMoveSteps = command.contents ? 1 : 2
       moveQuestion(game, investigator)
       break
     case 'MoveInvestigator': {
       const [movement, space] = command.contents
-      if (game.moving === 0 && game.motorcyclePaidStep) {
+      const paid = game.remainingPaidMoveSteps ?? Number(!!game.motorcyclePaidStep)
+      if (game.moving === 0 && paid > 0) {
         investigator.money--
+        game.remainingPaidMoveSteps = paid - 1
         game.motorcyclePaidStep = false
+        game.log.push('@' + investigator.id + ' pays $1 to move')
       }
       game.log.push('@' + investigator.id + ' moves to ' + game.board.spaces[space].name)
       const stopped = enterSpace(game, investigator, space, movement.ignoringMonsters)
       game.moving = stopped ? 0 : Math.max(0, game.moving - 1)
-      if (!stopped && (game.moving > 0 || (game.motorcyclePaidStep && investigator.money > 0))) {
+      if (!stopped && (game.moving > 0 || ((game.remainingPaidMoveSteps ?? paid) > 0 && investigator.money > 0))) {
         moveQuestion(game, investigator)
       } else finishMovement(game, investigator)
       break
@@ -3036,6 +3138,14 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'RollEncounterTest':
       rollEncounterTest(game, investigator)
       break
+    case 'ToggleTestAsset': {
+      const chosen = game.test!.chosenAssets!
+      const index = chosen.indexOf(command.contents)
+      if (index < 0) chosen.push(command.contents)
+      else chosen.splice(index, 1)
+      promptTestEquipment(game, investigator)
+      break
+    }
     case 'SpendForReroll': {
       const choices = game.test!.dice.map((die, index) =>
         choice('DieLabel', [index, die.value], { tag: 'RerollDie', contents: [command.contents, index] }),
@@ -3076,7 +3186,7 @@ function dispatch(game: AzathothGame, command: Command) {
     }
     case 'RerollSpecialDie': {
       const [source, left, index] = command.contents
-      game.test!.dice[index] = rollDie(game)
+      game.test!.dice[index] = rollTestDie(game, investigator)
       promptSpecialReroll(game, investigator, source, left - 1)
       break
     }
@@ -3087,7 +3197,7 @@ function dispatch(game: AzathothGame, command: Command) {
       const [card, all] = command.contents
       game.assets[card].usedInRound = game.round
       if (all) {
-        game.test!.dice = game.test!.dice.map(() => rollDie(game))
+        game.test!.dice = game.test!.dice.map(() => rollTestDie(game, investigator))
         askForRerolls(game, investigator)
       } else ask(game, 'Choose a die to reroll', game.test!.dice.map((die, index) =>
         choice('DieLabel', [index, die.value], { tag: 'HomunculusRerollDie', contents: index }),
@@ -3095,7 +3205,7 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     }
     case 'HomunculusRerollDie':
-      game.test!.dice[command.contents] = rollDie(game)
+      game.test!.dice[command.contents] = rollTestDie(game, investigator)
       askForRerolls(game, investigator)
       break
     case 'UseStrayCat':
@@ -3106,9 +3216,9 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'RerollDie': {
       const [cost, index] = command.contents
       if (cost.kind === 'clue') investigator.clues--
-      else if (investigator.focus[cost.skill] === 1) delete investigator.focus[cost.skill]
-      else investigator.focus[cost.skill]!--
-      game.test!.dice[index] = rollDie(game)
+      else if (cost.kind === 'free') game.assets[cost.card].usedInRound = game.round
+      else discardFocus(investigator, cost.skill)
+      game.test!.dice[index] = rollTestDie(game, investigator)
       finishReroll(game, investigator, cost.kind === 'focus')
       break
     }
@@ -3179,9 +3289,19 @@ function dispatch(game: AzathothGame, command: Command) {
   }
 }
 
-function gainFocus(game: AzathothGame, investigator: Investigator, skill: Skill) {
-  investigator.focus[skill] = 1
+function addFocus(game: AzathothGame, investigator: Investigator, skill: Skill) {
+  investigator.focus[skill] = (investigator.focus[skill] ?? 0) + 1
   game.log.push('@' + investigator.id + ' focuses ' + skill)
+}
+
+function discardFocus(investigator: Investigator, skill: Skill) {
+  const count = investigator.focus[skill] ?? 0
+  if (count > 1) investigator.focus[skill] = count - 1
+  else delete investigator.focus[skill]
+}
+
+function gainFocus(game: AzathothGame, investigator: Investigator, skill: Skill) {
+  addFocus(game, investigator, skill)
   game.bonusFocus = false
   if (game.encounter || game.headline) {
     game.encounterEffects!.shift()
@@ -3216,6 +3336,6 @@ export function azathothView(state: AzathothGame) {
     monsterHealth: Object.fromEntries(Object.keys(state.monsters).map(id =>
       [id, monsterDefinition(state.cards[id]).health],
     )),
-    actionAllowance: Object.fromEntries(Object.values(state.investigators).map(i => [i.id, 2 + (i.bonusActions ?? 0)])),
+    actionAllowance: Object.fromEntries(Object.values(state.investigators).map(i => [i.id, actionAllowance(state, i)])),
   }
 }

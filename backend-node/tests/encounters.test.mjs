@@ -45,6 +45,57 @@ test('a seeded solo table reaches Blind Chaos through normal choices and a saved
   assert.equal(answerAzathoth(game, 1, 0), false)
 })
 
+test('Rex can focus the same skill twice and only sixes pass his tests', () => {
+  let game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'rex-murphy')
+  choose(game, 'GainStartingPossession', ['Overcome All Odds', ['overcome-all-odds']])
+  choose(game, 'ClearActiveCard')
+  choose(game, 'ClearActiveCard')
+  const rex = game.investigators['rex-murphy']
+  rex.clues = 1
+  assert.deepEqual(rex.assets.map(card => game.cards[card]), ['search-for-the-truth', 'the-tower', 'overcome-all-odds'])
+  choose(game, 'ClearActiveCard')
+  choose(game, 'Focus')
+  choose(game, 'FocusSkill', 'Observation')
+  choose(game, 'Research')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 5 })
+  assert.ok(game.questions[1].choices.some(option => option.label.contents === 'The Tower: reroll all dice'))
+  choose(game, 'FinishEncounterTest')
+  assert.equal(game.encounterTestSuccesses, 0)
+  choose(game, 'OfferRexFocus')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'GainRexFocus', 'Observation')
+  assert.equal(game.investigators['rex-murphy'].focus.Observation, 2)
+})
+
+test('an attack restores the selected equipment and enforces the two-hand limit', () => {
+  let game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'tommy-muldoon')
+  choose(game, 'GainStartingPossession', ['Handcuffs', ['handcuffs']])
+  choose(game, 'ClearActiveCard')
+  choose(game, 'ClearActiveCard')
+  const monster = game.monsterDeck.find(id => game.cards[id] === 'high-priest')
+  const revolver = Number(Object.keys(game.cards).find(id => game.cards[id] === '38-revolver'))
+  const tommy = game.investigators['tommy-muldoon']
+  tommy.assets.push(revolver)
+  game.assets[revolver] = { card: revolver, owner: tommy.id, damage: 0, horror: 0, flipped: false }
+  game.monsterDeck = game.monsterDeck.filter(id => id !== monster)
+  game.monsters = { [monster]: { card: monster, space: 'train-station', damage: 0, state: { tag: 'Ready' } } }
+  choose(game, 'ClearActiveCard')
+  choose(game, 'Attack')
+  choose(game, 'AttackMonster', monster)
+  const becky = tommy.assets.find(id => game.cards[id] === 'becky')
+  choose(game, 'ToggleTestAsset', becky)
+  game = JSON.parse(JSON.stringify(game))
+  assert.deepEqual(game.test.chosenAssets, [becky])
+  assert.ok(!game.questions[1].choices.some(option => option.label.contents === revolver))
+  choose(game, 'ToggleTestAsset', becky)
+  choose(game, 'ToggleTestAsset', revolver)
+  choose(game, 'RollEncounterTest')
+  assert.equal(game.test.dice.length, 4)
+})
+
 test('an old replacement pause can continue with Tommy and the correct starting loadout', () => {
   let game = newAzathothGame(1, '1')
   for (let step = 0; step < 200 && game.status === 'InProgress'; step++) {
@@ -131,6 +182,7 @@ test('Michael can test for protection money, then recover sanity after defeating
   assert.equal(michael.money, 6)
   choose(game, 'Attack')
   choose(game, 'AttackMonster', card)
+  choose(game, 'ToggleTestAsset')
   choose(game, 'RollEncounterTest')
   assert.equal(game.test.dice.length, 8)
   game.test.dice.forEach(die => { die.value = 6 })
@@ -175,6 +227,7 @@ test('Search for Izzie pays damage and horror before a saved reroll', () => {
   choose(game, 'ClearActiveCard')
   choose(game, 'Attack')
   choose(game, 'AttackMonster', card)
+  choose(game, 'ToggleTestAsset')
   choose(game, 'RollEncounterTest')
   assert.equal(game.test.dice.length, 5)
   choose(game, 'UseSearchForIzzie')
@@ -200,6 +253,7 @@ test('Tommy can use Becky and then spend the Handcuffs reaction on a surviving c
   choose(game, 'ClearActiveCard')
   choose(game, 'Attack')
   choose(game, 'AttackMonster', card)
+  choose(game, 'ToggleTestAsset')
   choose(game, 'RollEncounterTest')
   assert.equal(game.test.dice.length, 6)
   game.test.dice.forEach((die, index) => { die.value = index === 0 ? 6 : 1 })

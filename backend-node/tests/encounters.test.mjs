@@ -45,6 +45,78 @@ test('a seeded solo table reaches Blind Chaos through normal choices and a saved
   assert.equal(answerAzathoth(game, 1, 0), false)
 })
 
+test('an old replacement pause can continue with Tommy and the correct starting loadout', () => {
+  let game = newAzathothGame(1, '1')
+  for (let step = 0; step < 200 && game.status === 'InProgress'; step++) {
+    const preferred = game.questions[1].choices.findIndex(option =>
+      ['EndTurn', 'SkipEncounterEffect', 'FinishEncounterTest', 'FinishBuying', 'FinishMove'].includes(option.messages[0]?.tag),
+    )
+    // The historical pause had already exhausted Agnes and Daniela.
+    if (game.players[0].investigator === 'daniela-reyes' && game.questions[1].prompt === 'Choose a new investigator') break
+    if (step === 0) choose(game, 'SelectInvestigator', 'agnes-baker')
+    else assert.ok(answerAzathoth(game, 1, Math.max(0, preferred)))
+  }
+  // Restore the shape of a pre-Tommy save at the replacement message.
+  assert.equal(game.players[0].investigator, 'daniela-reyes')
+  assert.equal(game.questions[1].prompt, 'Choose a new investigator')
+  game.status = 'Preview complete'
+  game.questions = {}
+  game.log.push('The remaining replacement investigators are pending migration.')
+  game = JSON.parse(JSON.stringify(game))
+  resumeActionPreview(game)
+  choose(game, 'ReplaceInvestigator')
+  choose(game, 'SelectInvestigator', 'tommy-muldoon')
+  choose(game, 'GainStartingPossession', ['Handcuffs', ['handcuffs']])
+  const tommy = game.investigators['tommy-muldoon']
+  assert.equal(tommy.money, 2)
+  assert.equal(tommy.space, 'train-station')
+  assert.deepEqual(tommy.assets.map(card => game.cards[card]), ['becky', 'handcuffs'])
+})
+
+test('Motorcycle offers three free steps and charges only for the saved fourth step', () => {
+  let game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'tommy-muldoon')
+  choose(game, 'GainStartingPossession', ['Motorcycle', ['motorcycle']])
+  for (let index = 0; index < 3; index++) choose(game, 'ClearActiveCard')
+  game.monsters = {}
+  choose(game, 'Move')
+  choose(game, 'BeginVehicleMove', 'Ride the Motorcycle')
+  for (let step = 0; step < 3; step++) choose(game, 'MoveInvestigator')
+  assert.equal(game.investigators['tommy-muldoon'].money, 2)
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'MoveInvestigator')
+  assert.equal(game.investigators['tommy-muldoon'].money, 1)
+  assert.equal(game.investigators['tommy-muldoon'].actionsTaken, 1)
+  assert.equal(game.questions[1].prompt, 'Choose an action')
+})
+
+test('Tommy can use Becky and then spend the Handcuffs reaction on a surviving cultist', () => {
+  let game = newAzathothGame(1, '0')
+  choose(game, 'SelectInvestigator', 'tommy-muldoon')
+  choose(game, 'GainStartingPossession', ['Handcuffs', ['handcuffs']])
+  choose(game, 'ClearActiveCard')
+  choose(game, 'ClearActiveCard')
+  const card = game.monsterDeck.find(id => game.cards[id] === 'high-priest')
+  game.monsterDeck = game.monsterDeck.filter(id => id !== card)
+  game.monsters[card] = { card, space: 'train-station', damage: 0, state: { tag: 'Ready' } }
+  choose(game, 'ClearActiveCard')
+  choose(game, 'Attack')
+  choose(game, 'AttackMonster', card)
+  choose(game, 'RollEncounterTest')
+  assert.equal(game.test.dice.length, 6)
+  game.test.dice.forEach((die, index) => { die.value = index === 0 ? 6 : 1 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(game.monsters[card].damage, 1)
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'UseHandcuffs')
+  assert.equal(game.monsters[card], undefined)
+  const tommy = game.investigators['tommy-muldoon']
+  const cuffs = tommy.assets.find(id => game.cards[id] === 'handcuffs')
+  assert.equal(game.assets[cuffs].usedInRound, game.round)
+  assert.equal(game.phase, 'ActionPhase')
+})
+
 function encounterAt(space, code) {
   const game = newAzathothGame(1, '1')
   choose(game, 'SelectInvestigator', 'agnes-baker')

@@ -23,6 +23,7 @@ export const azathothPreview = 'TypeScript preview · Solo Standard with partial
 const starting = {
   'agnes-baker': ['heirloom-of-hyperborea', 'storm-of-spirits', 'flesh-ward'],
   'daniela-reyes': ['gabriel', 'ace-of-swords', 'wrench'],
+  'tommy-muldoon': ['becky', 'handcuffs', 'motorcycle'],
 } as const
 
 const cards = {
@@ -32,6 +33,9 @@ const cards = {
   gabriel: ['Gabriel', 'starting/gabriel'],
   'ace-of-swords': ['Ace of Swords', 'starting/ace-of-swords'],
   wrench: ['Wrench', 'starting/wrench'],
+  becky: ['Becky', 'starting/becky'],
+  handcuffs: ['Handcuffs', 'starting/handcuffs'],
+  motorcycle: ['Motorcycle', 'starting/motorcycle'],
   'archive-2': ['Anomalies', 'archive/002'],
   'archive-3': ['Déjà Vu', 'archive/003'],
   'archive-4': ['Profane Ritual', 'archive/004'],
@@ -91,6 +95,10 @@ type Command =
   | { tag: Action | 'EndTurn' | 'FinishMove' | 'DeclineFocus' }
   | { tag: 'FocusSkill'; contents: Skill }
   | { tag: 'MoveInvestigator'; contents: [MoveState, string] }
+  | { tag: 'BeginVehicleMove'; contents: boolean }
+  | { tag: 'OfferHandcuffs' | 'ContinueEvade'; contents: number }
+  | { tag: 'UseHandcuffs'; contents: [number, number] }
+  | { tag: 'SkipHandcuffs' }
   | { tag: 'ActivateMonster' | 'MonsterAttacks'; contents: number }
   | { tag: 'MoveMonsterTo'; contents: [number, string, number] }
   | { tag: 'ContinueToMonsters' }
@@ -221,6 +229,7 @@ export interface AzathothGame {
   sheetMarkers: number
   moving: number
   bonusFocus: boolean
+  motorcyclePaidStep?: boolean
   usedGatherSources?: EncounterSpecial[]
   encounter?: {
     card: number
@@ -501,6 +510,12 @@ function eventDeckForDraw(game: AzathothGame) {
 
 export function resumeActionPreview(game: AzathothGame) {
   if (game.status !== 'Preview complete') return
+  if (game.log.at(-1) === 'The remaining replacement investigators are pending migration.' &&
+    Object.keys(starting).some(id => !Object.hasOwn(game.investigators, id))) {
+    game.status = 'InProgress'
+    ask(game, 'Continue choosing a replacement', [choice('DoneLabel', 'Continue', { tag: 'ReplaceInvestigator' })])
+    return
+  }
   if (game.pendingMythos === 'The Déjà Vu codex threshold has been reached. Its resolution is pending migration.') {
     game.status = 'InProgress'
     game.pendingMythos = undefined
@@ -683,6 +698,7 @@ function nextAttack(game: AzathothGame, investigator: Investigator) {
 }
 
 function harmCapacity(game: AzathothGame, card: number, stat: HarmStat) {
+  if (game.cards[card] === 'becky') return stat === 'damage' ? 2 : 3
   if (game.cards[card] === 'daniel-chesterfield') return stat === 'damage' ? 3 : 1
   if (game.cards[card] === 'the-moon') return stat === 'horror' ? 3 : 0
   if (game.cards[card] === 'stray-dog') return stat === 'damage' ? 3 : 1
@@ -769,7 +785,11 @@ function continueHarm(game: AzathothGame, investigator: Investigator, plan: Harm
     investigator.horror = Math.max(0, investigator.horror - 1)
   }
   if (plan.defeatMonster !== undefined) discardMonster(game, plan.defeatMonster)
-  if (plan.resume === 'monster-attacks') nextAttack(game, investigator)
+  if (plan.resume === 'monster-attacks') {
+    if (plan.damage > 0 && plan.attackingMonster !== undefined &&
+      queueHandcuffs(game, investigator, [plan.attackingMonster], { tag: 'ContinueMonsterAttacks' })) return
+    nextAttack(game, investigator)
+  }
   else if (plan.resume === 'encounter') advanceEncounter(game, investigator)
 }
 
@@ -1565,7 +1585,8 @@ function matchesAssetType(game: AzathothGame, card: number, type: 'item' | 'spel
   if (def) return def.deck === type
   return type === 'spell' ? code === 'storm-of-spirits'
     : ['gabriel', 'wrench', 'ace-of-swords', 'heirloom-of-hyperborea', 'wooden-homunculus',
-      'abandoned-luggage', 'contraband-whiskey', 'service-piece', 'ace-of-rods', 'the-moon'].includes(code)
+      'abandoned-luggage', 'contraband-whiskey', 'service-piece', 'ace-of-rods', 'the-moon',
+      'becky', 'handcuffs', 'motorcycle'].includes(code)
 }
 
 function headlineDiscardCandidates(
@@ -1991,7 +2012,8 @@ function continueEncounterTest(game: AzathothGame, investigator: Investigator) {
 
 function beginAttackTest(game: AzathothGame, investigator: Investigator, card: number, skill: 'Strength' | 'Lore') {
   const servicePiece = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'service-piece')
-  const modifier = monsterDefinition(game.cards[card]).attackModifier + (servicePiece ? 2 : 0)
+  const becky = skill === 'Strength' && investigator.assets.some(id => game.cards[id] === 'becky')
+  const modifier = monsterDefinition(game.cards[card]).attackModifier + (becky ? 4 : servicePiece ? 2 : 0)
   game.test = {
     investigator: investigator.id, kind: { tag: 'OtherTest' }, skill, modifier,
     attackTarget: card, step: 'DeterminePool', dice: [],
@@ -2012,11 +2034,24 @@ function exhaustEvadedMonster(game: AzathothGame, card: number) {
   game.log.push(cardName(game.cards[card]) + ' is evaded')
 }
 
+function handcuffsFor(game: AzathothGame, investigator: Investigator, target: number) {
+  if (!game.monsters[target] || !monsterDefinition(game.cards[target]).cultist) return undefined
+  return investigator.assets.find(card => game.cards[card] === 'handcuffs' && game.assets[card].usedInRound !== game.round)
+}
+
+function queueHandcuffs(game: AzathothGame, investigator: Investigator, targets: number[], after: Command) {
+  const offers = targets.filter(target => handcuffsFor(game, investigator, target) !== undefined)
+  if (!offers.length) return false
+  game.queue = [...offers.map<Command>(contents => ({ tag: 'OfferHandcuffs', contents })), after, ...(game.queue ?? [])]
+  return true
+}
+
 function resolveEvade(game: AzathothGame, investigator: Investigator, successes: number) {
   const engaged = engagedMonsters(game, investigator)
   if (engaged.length && successes >= engaged.length) {
     for (const monster of engaged) exhaustEvadedMonster(game, monster.card)
     investigator.bonusActions = (investigator.bonusActions ?? 0) + 1
+    if (queueHandcuffs(game, investigator, engaged.map(monster => monster.card), { tag: 'ContinueActionTurn' })) return
   } else if (successes > 0 && engaged.length) {
     ask(game, 'Choose a monster to evade', engaged.map(monster =>
       choice('MonsterLabel', monster.card, { tag: 'EvadeMonster', contents: [monster.card, successes - 1] }),
@@ -2076,6 +2111,7 @@ function resolveAttackDamage(game: AzathothGame, investigator: Investigator, car
       return
     }
   }
+  if (successes > 0 && queueHandcuffs(game, investigator, [card], { tag: 'ContinueActionTurn' })) return
   actionTurn(game, investigator)
 }
 
@@ -2138,10 +2174,11 @@ function moveQuestion(game: AzathothGame, investigator: Investigator) {
     .filter(space => !isBlockedEpicenter(game, space))
   const effect = game.encounterEffects?.[0]
   const state: MoveState = {
-    investigator: investigator.id, remaining: game.moving - 1, paidSteps: 0, maxPaidSteps: 0,
+    investigator: investigator.id, remaining: Math.max(0, game.moving - 1),
+    paidSteps: Number(game.moving === 0), maxPaidSteps: Number(!!game.motorcyclePaidStep),
     voluntary: true, ignoringMonsters: effect?.kind === 'move-up-to' && !!effect.ignoringMonsters,
   }
-  const choices = adjacent.sort().map(id =>
+  const choices = (game.moving || (game.motorcyclePaidStep && investigator.money > 0) ? adjacent : []).sort().map(id =>
     choice('SpaceLabel', id, { tag: 'MoveInvestigator', contents: [state, id] }),
   )
   choices.push(choice('DoneLabel', 'Finish moving', { tag: 'FinishMove' }))
@@ -2282,7 +2319,7 @@ function dispatch(game: AzathothGame, command: Command) {
   if (command.tag === 'SelectInvestigator') {
     const id = command.contents
     const investigator: Investigator = {
-      id, player: game.leader, status: 'Joining', space: null, money: 3, damage: 0, horror: 0,
+      id, player: game.leader, status: 'Joining', space: null, money: id === 'tommy-muldoon' ? 2 : 3, damage: 0, horror: 0,
       clues: 0, remnants: 0, assets: [], focus: {}, active: false, delayed: false,
       actionsTaken: 0, performed: [],
     }
@@ -2614,7 +2651,32 @@ function dispatch(game: AzathothGame, command: Command) {
     case 'EvadeMonster': {
       const [card, remaining] = command.contents
       exhaustEvadedMonster(game, card)
-      resolveEvade(game, investigator, remaining)
+      if (!queueHandcuffs(game, investigator, [card], { tag: 'ContinueEvade', contents: remaining })) {
+        resolveEvade(game, investigator, remaining)
+      }
+      break
+    }
+    case 'ContinueEvade':
+      resolveEvade(game, investigator, command.contents)
+      break
+    case 'OfferHandcuffs': {
+      const target = command.contents
+      const cuffs = handcuffsFor(game, investigator, target)
+      if (cuffs !== undefined) {
+        const name = cardName(game.cards[target])
+        ask(game, 'Handcuffs: defeat ' + name + '?', [
+          choice('DoneLabel', 'Skip', { tag: 'SkipHandcuffs' }),
+          choice('TextLabel', 'Defeat ' + name, { tag: 'UseHandcuffs', contents: [cuffs, target] }),
+        ])
+      }
+      break
+    }
+    case 'SkipHandcuffs':
+      break
+    case 'UseHandcuffs': {
+      const [cuffs, target] = command.contents
+      game.assets[cuffs].usedInRound = game.round
+      discardMonster(game, target)
       break
     }
     case 'ServantDrag':
@@ -2756,21 +2818,42 @@ function dispatch(game: AzathothGame, command: Command) {
       break
     case 'Move':
       perform(investigator, 'Move')
+      if (investigator.assets.some(card => game.cards[card] === 'motorcycle')) {
+        ask(game, 'Move', [
+          choice('TextLabel', 'Move normally', { tag: 'BeginVehicleMove', contents: false }),
+          choice('TextLabel', 'Ride the Motorcycle', { tag: 'BeginVehicleMove', contents: true }),
+        ])
+        break
+      }
       game.moving = 2
+      moveQuestion(game, investigator)
+      break
+    case 'BeginVehicleMove':
+      game.motorcyclePaidStep = command.contents
+      game.moving = command.contents ? 3 : 2
       moveQuestion(game, investigator)
       break
     case 'MoveInvestigator': {
       const [movement, space] = command.contents
+      if (game.moving === 0 && game.motorcyclePaidStep) {
+        investigator.money--
+        game.motorcyclePaidStep = false
+      }
       game.log.push('@' + investigator.id + ' moves to ' + game.board.spaces[space].name)
       const stopped = enterSpace(game, investigator, space, movement.ignoringMonsters)
-      game.moving = stopped ? 0 : game.moving - 1
-      if (game.moving > 0) moveQuestion(game, investigator)
-      else if (game.encounterEffects?.[0]?.kind === 'move-up-to') advanceEncounter(game, investigator)
-      else actionTurn(game, investigator)
+      game.moving = stopped ? 0 : Math.max(0, game.moving - 1)
+      if (!stopped && (game.moving > 0 || (game.motorcyclePaidStep && investigator.money > 0))) {
+        moveQuestion(game, investigator)
+      } else {
+        game.motorcyclePaidStep = undefined
+        if (game.encounterEffects?.[0]?.kind === 'move-up-to') advanceEncounter(game, investigator)
+        else actionTurn(game, investigator)
+      }
       break
     }
     case 'FinishMove':
       game.moving = 0
+      game.motorcyclePaidStep = undefined
       if (game.encounterEffects?.[0]?.kind === 'move-up-to') advanceEncounter(game, investigator)
       else actionTurn(game, investigator)
       break

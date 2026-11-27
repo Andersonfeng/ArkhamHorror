@@ -64,6 +64,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 33. Replayed a seeded solo game from lobby table creation to Blind Chaos in round 11. The integration test submits only normal lobby answers, restarts the Node service against the same SQLite database after round five, verifies the saved question, and checks that the endpoint rejects further answers after defeat. A separate engine trace checks phase and codex transitions. The lobby test injects a game constructor to fix the seed without exposing a client option. A local survey of 100 seeds using the same choice strategy found 28 reaching Blind Chaos and 72 stopping at the two-investigator roster limit. These counts characterize that strategy and are not Haskell parity evidence.
 
+34. Added Tommy Muldoon to solo setup and round-end replacement, including the two-dollar starting balance, Becky, and the Handcuffs or Motorcycle choice. Becky contributes Strength dice and soaks harm. Handcuffs offers a once-per-round defeat after damaging a surviving human monster, taking damage from it, or evading it. Motorcycle adds three free steps and one paid step. Tests cover a saved Handcuffs offer, the paid step across serialization, and a legacy save paused after using both original investigators. Generic disengage reactions and Tommy's multiplayer engagement substitution remain pending.
+
 ## Next dependency chain
 
 Extend the Core Set investigator roster, including starting possessions and investigator reactions, so the round-end replacement path can run to the actual no-investigators-remain outcome. Add seeded win traces and compare setup and runtime traces with `AH3e.Engine.Setup` and `AH3e.Engine.Run` before treating the scenario as equivalent.

@@ -54,6 +54,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 28. Assembled the eight-card Northside deck and dispatches all 24 location branches from the actual drawn card. Named gains transfer one copy from the special pile. Abandoned Luggage holds two facedown items until its action test succeeds, Wooden Homunculus offers a once-per-round attack reroll, and Reporting Gig adds a research die and rewards encounter clue gains. The retirement choice clears the investigator without adding doom and requests a replacement after Mythos. Tests cover luggage across save and restore and the retirement transition. Other neighborhood decks and generalized asset selection and reaction timing remain pending.
 
+29. Added the eight-card Rivertown deck and its 24 location branches. The shared encounter path handles the new deck and preserves the existing pile when upgrading a save. Stray Cat offers two test successes on discard during evade, Contraband Whiskey trades horror for income in two neighborhoods, and Gravedigger offers a Strength test after gathering resources in Rivertown. Tests cover the paid special-pile gain, deck rotation, and save/restore during the Gravedigger test. Other neighborhoods and full Haskell reference traces remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

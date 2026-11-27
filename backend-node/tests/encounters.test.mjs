@@ -24,7 +24,8 @@ function encounterAt(space, code) {
   game.monsters = {}
   game.investigators['agnes-baker'].space = space
   if (code) {
-    const deck = code.startsWith('street-') ? game.encounterDecks.street : game.scenarioEvents.neighborhoods.northside
+    const deck = code.startsWith('street-') ? game.encounterDecks.street
+      : game.scenarioEvents.neighborhoods[game.board.spaces[space].neighborhood]
     const card = deck.find(id => game.cards[id] === code)
     assert.ok(card)
     deck.splice(deck.indexOf(card), 1)
@@ -142,6 +143,38 @@ test('Northside retirement requests a replacement after Mythos without adding do
   choose(game, 'ResolveMythosToken')
   choose(game, 'ResolveMythosToken')
   choose(game, 'SelectInvestigator', 'daniela-reyes')
+})
+
+test('Rivertown General Store can gain Stray Cat from the special pile by paying one dollar', () => {
+  const game = encounterAt('general-store', 'rivertown-02')
+  const investigator = game.investigators['agnes-baker']
+  const cat = game.specialDeck.find(id => game.cards[id] === 'stray-cat')
+  const card = game.encounter.card
+  choose(game, 'ResolveEncounter')
+  choose(game, 'ChooseEncounterEffect', 'Spend $1')
+  assert.equal(investigator.money, 2)
+  assert.ok(investigator.assets.includes(cat))
+  assert.ok(!game.specialDeck.includes(cat))
+  assert.equal(game.scenarioEvents.neighborhoods.rivertown.at(-1), card)
+})
+
+test('Rivertown Gravedigger offers a saved Strength test after gathering resources', () => {
+  let game = encounterAt('graveyard', 'rivertown-08')
+  game.cup = ['BlankToken', 'BlankToken']
+  choose(game, 'ResolveEncounter')
+  choose(game, 'ChooseEncounterEffect', 'Apply for the position')
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'ResolveMythosToken')
+  choose(game, 'GatherResources')
+  choose(game, 'TestGravedigger')
+  game = JSON.parse(JSON.stringify(game))
+  assert.equal(game.test.skill, 'Strength')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.equal(game.investigators['agnes-baker'].money, 6)
+  assert.equal(game.investigators['agnes-baker'].actionsTaken, 1)
 })
 
 test('reaches a real street encounter from a new table without replacing the board or monsters', () => {

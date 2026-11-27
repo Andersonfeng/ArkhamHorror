@@ -1,11 +1,14 @@
 export type Skill = 'Lore' | 'Influence' | 'Observation' | 'Strength' | 'Will'
 export type EncounterCost = { kind: 'money' | 'remnants' | 'clues'; amount: number } | { kind: 'delay' } | { kind: 'dark-pact' }
-export const northsideSpecials = {
+export const encounterSpecials = {
   'wooden-homunculus': 'Wooden Homunculus',
   'abandoned-luggage': 'Abandoned Luggage',
   'reporting-gig': 'Reporting Gig',
+  'stray-cat': 'Stray Cat',
+  'contraband-whiskey': 'Contraband Whiskey',
+  gravedigger: 'Gravedigger',
 } as const
-export type NorthsideSpecial = keyof typeof northsideSpecials
+export type EncounterSpecial = keyof typeof encounterSpecials
 
 export type EncounterEffect =
   | { kind: 'recover'; harm: 'damage' | 'horror'; amount: number; selfOnly?: boolean }
@@ -28,7 +31,7 @@ export type EncounterEffect =
   | { kind: 'doom-here'; amount: number }
   | { kind: 'remove-doom'; scope: 'here' | 'nearby' | 'other'; amount: number }
   | { kind: 'become-delayed' }
-  | { kind: 'gain-special'; code: NorthsideSpecial }
+  | { kind: 'gain-special'; code: EncounterSpecial }
   | { kind: 'retire' }
   | { kind: 'spawn-monster'; at: 'here' | 'unstable'; exhausted?: boolean }
   | { kind: 'spawn-clue' }
@@ -247,7 +250,7 @@ export const streetEncounterRules = {
   },
 } satisfies Record<string, Record<'Residential' | 'Scenic' | 'Bridge', EncounterEffect[]>>
 
-const special = (code: NorthsideSpecial): EncounterEffect => ({ kind: 'gain-special', code })
+const special = (code: EncounterSpecial): EncounterEffect => ({ kind: 'gain-special', code })
 const testOrPay = (skill: Skill, label: string, cost: EncounterCost, ...effects: EncounterEffect[]): EncounterEffect => ({
   kind: 'choose',
   options: [{ label: 'Test ' + skill.toLowerCase(), effects: [pass(skill, ...effects)] }, { label, cost, effects }],
@@ -306,5 +309,62 @@ export const northsideEncounterRules = {
     'arkham-advertiser': [remnantOrTest('Lore', 3)],
     'curiositie-shoppe': [buy('Curio')],
     'train-station': [pass('Influence', common)],
+  },
+} satisfies Record<string, Record<string, EncounterEffect[]>>
+
+const harmTest = (skill: Skill, effect: EncounterEffect, damage: number, horror: number): EncounterEffect =>
+  ({ kind: 'test', skill, onPass: [effect], onFail: [{ kind: 'harm', damage, horror }] })
+const graveReward = [gain('remnants', 1), threeDollars]
+
+export const rivertownEncounterRules = {
+  'rivertown-01': {
+    'black-cave': [harmTest('Lore', spell, 0, 1)],
+    'general-store': [buy('Common')],
+    graveyard: [blessed],
+  },
+  'rivertown-02': {
+    'black-cave': [spell, { kind: 'test', skill: 'Will', onFail: [{ kind: 'harm', damage: 2, horror: 0 }] }],
+    'general-store': [testOrPay('Influence', 'Spend $1', money(1), special('stray-cat'))],
+    graveyard: [harmTest('Strength', gain('remnants', 1), 1, 0)],
+  },
+  'rivertown-03': {
+    'black-cave': [spell, { kind: 'test', skill: 'Will',
+      onPass: [{ kind: 'remove-doom', scope: 'nearby', amount: 1 }], onFail: [{ kind: 'cursed' }] }],
+    'general-store': [buy('Common'), { kind: 'choose', options: [
+      { label: 'Help Nathan', effects: [{ kind: 'move-up-to', steps: 3 }] },
+      { label: 'Decline', effects: [] },
+    ] }],
+    graveyard: [harmTest('Strength', threeDollars, 0, 1)],
+  },
+  'rivertown-04': {
+    'black-cave': [pass('Lore', special('contraband-whiskey'))],
+    'general-store': [buy('Common')],
+    graveyard: [{ kind: 'choose', options: [
+      { label: 'Test strength', effects: [pass('Strength', ...graveReward)] },
+      { label: 'Become delayed', cost: delay, effects: graveReward },
+    ] }],
+  },
+  'rivertown-05': {
+    'black-cave': [harmTest('Will', curio, 0, 1)],
+    'general-store': [blessed, buy('Common', 1, undefined, true)],
+    graveyard: [harmTest('Will', threeDollars, 0, 2)],
+  },
+  'rivertown-06': {
+    'black-cave': [mayPay(delay, blessed)],
+    'general-store': [buy('Common')],
+    graveyard: [harmTest('Will', threeDollars, 0, 1)],
+  },
+  'rivertown-07': {
+    'black-cave': [testOrPay('Will', 'Spend one remnant', remnant, spell)],
+    'general-store': [buy('Common')],
+    graveyard: [harmTest('Will', gain('remnants', 1), 0, 1)],
+  },
+  'rivertown-08': {
+    'black-cave': [testOrPay('Lore', 'Spend one clue', { kind: 'clues', amount: 1 }, curio)],
+    'general-store': [buy('Common', 1, undefined, true)],
+    graveyard: [{ kind: 'choose', options: [
+      { label: 'Apply for the position', effects: [special('gravedigger')] },
+      { label: 'Take a stroll', effects: [recover('horror', 1)] },
+    ] }],
   },
 } satisfies Record<string, Record<string, EncounterEffect[]>>

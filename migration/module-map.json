@@ -1,10 +1,17 @@
 {
   "backend/arkham-api/library/Arkham/Scenario/Scenarios/NightOfTheZealot/TheGathering.hs": {
-    "ts": ["backend-node/src/lcg/the-gathering.ts"],
+    "ts": ["backend-node/src/lcg/the-gathering.ts", "backend-node/src/lcg/the-gathering-game.ts"],
     "status": "partial",
     "runtime": "unwired",
     "tests": "passing",
-    "remaining": ["LCG lobby and scenario message integration", "Chaos token effect execution", "Reference seed and shuffle trace", "Scenario resolutions and campaign effects"]
+    "remaining": ["LCG lobby and full scenario message integration", "Shared enemy and skill-test windows", "Reference seed and shuffle trace", "Scenario resolutions and campaign effects"]
+  },
+  "backend/arkham-api/library/Arkham/SkillTest/Runner.hs": {
+    "ts": ["backend-node/src/lcg/skill-test.ts", "backend-node/src/lcg/the-gathering-game.ts"],
+    "status": "partial",
+    "runtime": "unwired",
+    "tests": "passing",
+    "remaining": ["Commit cards and test windows", "Asset and player card modifiers", "Full result ordering and cancellation", "LCG service integration"]
   },
   "backend/arkham-api/library/Arkham/Campaigns/NightOfTheZealot/ChaosBag.hs": {
     "ts": ["backend-node/src/lcg/night-of-the-zealot.ts"],
@@ -14,7 +21,7 @@
     "remaining": ["Live LCG campaign and standalone entry points", "Haskell reference trace"]
   },
   "backend/arkham-api/library/Arkham/Act/Cards/NightOfTheZealot/TheGathering/Trapped.hs": {
-    "ts": ["backend-node/src/lcg/the-gathering.ts"],
+    "ts": ["backend-node/src/lcg/the-gathering.ts", "backend-node/src/lcg/the-gathering-game.ts"],
     "status": "partial",
     "runtime": "unwired",
     "tests": "passing",

@@ -137,8 +137,8 @@ type SymbolEffect =
 
 export function gatheringSymbol(difficulty: LcgDifficulty, token: ScenarioSymbol, ghoulsAtLocation: number) {
   const advanced = difficulty === 'Hard' || difficulty === 'Expert'
-  const onResolve: SymbolEffect[] = []
-  const onFailure: SymbolEffect[] = []
+  const onResolve: Exclude<SymbolEffect, { kind: 'find-and-draw-ghoul' }>[] = []
+  const onFailure: Exclude<SymbolEffect, { kind: 'reveal-another-token' }>[] = []
   let modifier = 0
   switch (token) {
     case 'Skull':

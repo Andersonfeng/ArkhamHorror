@@ -3,13 +3,14 @@ export type EncounterCost = { kind: 'money' | 'remnants' | 'clues'; amount: numb
 
 export type EncounterEffect =
   | { kind: 'recover'; harm: 'damage' | 'horror'; amount: number; selfOnly?: boolean }
-  | { kind: 'recover-both'; health: number; sanity: number }
+  | { kind: 'recover-both'; health: number; sanity: number; selfOnly?: boolean }
   | { kind: 'focus' }
   | { kind: 'test'; skill: Skill; modifier?: number; onPass?: EncounterEffect[]; onFail?: EncounterEffect[];
       onThreePlus?: EncounterEffect[]; reward?: 'remnant' | 'blessed' }
   | { kind: 'trade-remnant' }
   | { kind: 'neighborhood-clue' }
   | { kind: 'gain'; resource: 'money' | 'remnants'; amount: number | 'successes' }
+  | { kind: 'lose-money'; amount: number }
   | { kind: 'blessed' }
   | { kind: 'may-pay'; cost: EncounterCost; then: EncounterEffect[] }
   | { kind: 'choose'; options: { label: string; cost?: EncounterCost; effects: EncounterEffect[] }[] }
@@ -21,7 +22,9 @@ export type EncounterEffect =
   | { kind: 'doom-here'; amount: number }
   | { kind: 'remove-doom'; scope: 'here' | 'nearby' | 'other'; amount: number }
   | { kind: 'become-delayed' }
-  | { kind: 'spawn-monster'; at: 'here' | 'unstable' }
+  | { kind: 'spawn-monster'; at: 'here' | 'unstable'; exhausted?: boolean }
+  | { kind: 'spawn-clue' }
+  | { kind: 'move-up-to'; steps: number; ignoringMonsters?: boolean }
   | { kind: 'cursed' }
   | { kind: 'discard-or-harm'; assetType: 'item' | 'spell'; card?: number; damage: number; horror: number }
   | { kind: 'move-to-unstable' | 'wild-animal' }
@@ -171,7 +174,30 @@ export const eventEncounterRules: Partial<Record<string, Record<string, Encounte
   },
 }
 
-export const encounterRules = {
+export const streetEncounterRules = {
+  'street-01': {
+    Residential: [buy('Common', 1, undefined, true)],
+    Bridge: [mayPay(delay, recover('horror', 2))],
+    Scenic: [pass('Will', recover('horror', 3))],
+  },
+  'street-02': {
+    Residential: [mayPay(delay, curio)],
+    Bridge: [{ kind: 'choose', options: [
+      { label: 'Return the goods', effects: [gain('money', 1), { kind: 'recover-both', health: 1, sanity: 1, selfOnly: true }] },
+      { label: 'Keep them', effects: [common] },
+    ] }],
+    Scenic: [{ kind: 'recover-both', health: 1, sanity: 1 }],
+  },
+  'street-03': {
+    Residential: [{ kind: 'test', skill: 'Influence', onPass: [gain('money', 2)], onFail: [{ kind: 'lose-money', amount: 2 }] }],
+    Bridge: [pass('Influence', common)],
+    Scenic: [pass('Observation', gain('money', 2))],
+  },
+  'street-04': {
+    Residential: [gain('money', 1)],
+    Bridge: [buy('Common', 1, undefined, true)],
+    Scenic: [pass('Strength', ally)],
+  },
   'street-05': {
     Residential: [
       { kind: 'recover', harm: 'horror', amount: 1 },
@@ -180,6 +206,40 @@ export const encounterRules = {
     Scenic: [{ kind: 'recover', harm: 'damage', amount: 2 }],
     Bridge: [{ kind: 'test', skill: 'Observation', reward: 'remnant' }],
   },
+  'street-06': {
+    Residential: [{
+      kind: 'test', skill: 'Observation',
+      onPass: [{ kind: 'move-up-to', steps: 2, ignoringMonsters: true }],
+      onFail: [{ kind: 'spawn-monster', at: 'here', exhausted: true }],
+    }],
+    Bridge: [pass('Observation', { kind: 'spawn-clue' })],
+    Scenic: [pass('Lore', recover('horror', 2))],
+  },
+  'street-07': {
+    Residential: [{ kind: 'test', skill: 'Observation', onPass: [common], onFail: [{ kind: 'become-delayed' }] }],
+    Bridge: [mayPay(money(1), recover('damage', 3))],
+    Scenic: [{ kind: 'choose', options: [
+      { label: 'Move one space', effects: [{ kind: 'move-up-to', steps: 1 }] },
+      { label: 'Decline', effects: [] },
+    ] }],
+  },
+  'street-08': {
+    Residential: [pass('Lore', spell)],
+    Bridge: [gain('money', 2)],
+    Scenic: [{ kind: 'choose', options: [
+      { label: 'Eat the fruit', effects: [
+        { kind: 'recover', harm: 'damage', amount: 2, selfOnly: true },
+        { kind: 'choose', options: [
+          { label: 'Spend $1', cost: money(1), effects: [] },
+          { label: 'Decline', effects: [{ kind: 'cursed' }] },
+        ] },
+      ] },
+      { label: 'Decline', effects: [] },
+    ] }],
+  },
+} satisfies Record<string, Record<'Residential' | 'Scenic' | 'Bridge', EncounterEffect[]>>
+
+export const encounterRules = {
   'northside-05': {
     'train-station': [{ kind: 'test', skill: 'Will', reward: 'blessed' }],
     'arkham-advertiser': [{ kind: 'trade-remnant' }],

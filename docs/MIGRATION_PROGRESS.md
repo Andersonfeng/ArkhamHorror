@@ -50,6 +50,8 @@ Apply changes to the mapping with `node migration/scan.mjs`. This reuses the ind
 
 26. Connected all twelve Temporal Fissure cards to anomalous neighborhood encounters. The local doom count determines which of the three printed sections applies. The shared interpreter resolves doom removal, neighborhood target choices, delays, tests and costs. The revealed card stays visible until acknowledgement and returns to the bottom of the anomaly deck. Tests cover each section band, saved target selection, consecutive harm and doom removal, and clearing an anomaly. Reaction windows and reference traces for all branches remain pending.
 
+27. Allocated and shuffled all eight Core Set street cards. Encounters select the printed branch by drawn card and street type. Added encounter movement that can ignore engagement, exhausted monster spawns, clue spawns, and capped money loss. Tests cover both Street 6 Residential outcomes, a saved movement choice, deck membership and rotation, and a street encounter through the table API. Shared rule parity and full Haskell traces remain pending.
+
 ## Next dependency chain
 
 Complete scenario deck assembly and setup ordering from `AH3e.Engine.Setup` and `AH3e.Engine.Run`. Port the effect branches needed when the setup event cards are drawn as encounters. Keep the preview status for content with unresolved branches and validate the seeded setup trace against Haskell before treating it as equivalent.

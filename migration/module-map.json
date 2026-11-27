@@ -38,7 +38,7 @@
     "status": "partial",
     "runtime": "preview",
     "tests": "passing",
-    "remaining": ["Street cards 1–4 and 6–8", "Recovery targeting and full test rules"]
+    "remaining": ["Haskell reference traces for all 24 branches", "Shared reaction timing and encounter acknowledgement", "Complete asset, purchase, and test rules"]
   },
   "backend/ah3e/library/AH3e/Content/Tiles.hs": {
     "ts": ["backend-node/src/azathoth-board.ts"],

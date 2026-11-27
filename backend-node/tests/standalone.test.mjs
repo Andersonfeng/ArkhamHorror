@@ -152,8 +152,8 @@ test('opens a third-edition table, plays through monster activations, and resume
       }
       if (table.view.game.questions[1]?.prompt === 'Choose the next monster to attack') await choose('MonsterAttacks')
       assert.ok(['EncounterPhase', 'MythosPhase'].includes(table.view.game.phase))
-      if (table.view.game.encounter) {
-        await choose('ResolveEncounter')
+      for (let step = 0; table.view.game.phase === 'EncounterPhase' && step < 16; step++) {
+        await choose(table.view.game.questions[1].choices[0].messages[0].tag)
       }
       assert.equal(table.view.game.status, 'InProgress')
       assert.equal(table.view.game.phase, 'MythosPhase')

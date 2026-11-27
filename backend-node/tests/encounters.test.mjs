@@ -16,29 +16,69 @@ function choose(game, tag, contents) {
   assert.ok(answerAzathoth(game, 1, index))
 }
 
-function encounterAt(space) {
+function encounterAt(space, streetCode) {
   const game = newAzathothGame(1, '1')
   choose(game, 'SelectInvestigator', 'agnes-baker')
   choose(game, 'GainStartingPossession')
   for (let i = 0; i < 3; i++) choose(game, 'ClearActiveCard')
   game.monsters = {}
   game.investigators['agnes-baker'].space = space
+  if (streetCode) {
+    const card = game.encounterDecks.street.find(id => game.cards[id] === streetCode)
+    assert.ok(card)
+    game.encounterDecks.street = [card, ...game.encounterDecks.street.filter(id => id !== card)]
+  }
   choose(game, 'EndTurn')
   assert.equal(game.phase, 'EncounterPhase')
   return game
 }
 
 test('draws Street 5 from its deck and resolves the residential recovery and focus', () => {
-  const game = encounterAt('downtown--merchant-district')
+  const game = encounterAt('downtown--merchant-district', 'street-05')
   assert.equal(game.cards[game.encounter.card], 'street-05')
-  assert.deepEqual(game.encounterDecks.street, [])
+  assert.equal(game.encounterDecks.street.length, 7)
   game.investigators['agnes-baker'].horror = 2
   choose(game, 'ResolveEncounter')
   assert.equal(game.investigators['agnes-baker'].horror, 1)
   choose(game, 'FocusSkill', 'Will')
   assert.equal(game.investigators['agnes-baker'].focus.Will, 1)
   assert.equal(game.phase, 'MythosPhase')
-  assert.equal(game.encounterDecks.street.length, 1)
+  assert.equal(game.encounterDecks.street.length, 8)
+  assert.equal(game.cards[game.encounterDecks.street.at(-1)], 'street-05')
+})
+
+test('Street 6 failure spawns an exhausted monster at the encounter space', () => {
+  const game = encounterAt('downtown--merchant-district', 'street-06')
+  const card = game.monsterDeck.at(-1)
+  choose(game, 'ResolveEncounter')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 1 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  assert.deepEqual(game.monsters[card], {
+    card, space: 'downtown--merchant-district', state: { tag: 'Exhausted' }, damage: 0,
+  })
+  assert.equal(game.phase, 'MythosPhase')
+})
+
+test('Street 6 success resumes a saved move and ignores engagement along the way', () => {
+  const origin = 'downtown--merchant-district'
+  let game = encounterAt(origin, 'street-06')
+  const destination = Object.keys(game.board.borders[origin])[0]
+  const card = game.monsterDeck.find(id => game.cards[id] === 'hooded-stalker')
+  game.monsterDeck = game.monsterDeck.filter(id => id !== card)
+  game.monsters[card] = { card, space: destination, state: { tag: 'Ready' }, damage: 0 }
+  choose(game, 'ResolveEncounter')
+  choose(game, 'RollEncounterTest')
+  game.test.dice.forEach(die => { die.value = 6 })
+  choose(game, 'FinishEncounterTest')
+  choose(game, 'ContinueEncounterTest')
+  game = JSON.parse(JSON.stringify(game))
+  choose(game, 'MoveInvestigator', destination)
+  assert.equal(game.investigators['agnes-baker'].space, destination)
+  assert.equal(game.monsters[card].state.tag, 'Ready')
+  choose(game, 'FinishMove')
+  assert.equal(game.phase, 'MythosPhase')
 })
 
 test('rolls the Northside 5 Train Station test and grants Blessed on success', () => {
@@ -69,14 +109,20 @@ test('reaches a real street encounter from a new table without replacing the boa
     assert.ok(answerAzathoth(game, 1, 0))
   }
   assert.equal(game.phase, 'EncounterPhase')
-  assert.equal(game.cards[game.encounter.card], 'street-05')
-  choose(game, 'ResolveEncounter')
+  assert.match(game.cards[game.encounter.card], /^street-0[1-8]$/)
+  for (let step = 0; game.phase === 'EncounterPhase' && step < 16; step++) {
+    assert.ok(answerAzathoth(game, 1, 0))
+  }
   assert.equal(game.phase, 'MythosPhase')
 })
 
 test('seeded setup pauses on the three top event draws and spreads doom from the bottom', () => {
   let game = newAzathothGame(1, '0')
   const initial = azathothView(game).game.decks.event
+  assert.deepEqual(
+    game.encounterDecks.street.map(id => game.cards[id]).sort(),
+    Array.from({ length: 8 }, (_, index) => 'street-0' + (index + 1)),
+  )
   assert.equal(initial.length, 24)
   assert.equal(new Set(initial).size, 24)
   assert.equal(game.codex.length, 0)
@@ -97,7 +143,7 @@ test('seeded setup pauses on the three top event draws and spreads doom from the
   assert.deepEqual(view.game.decks.eventDiscard, initial.slice(-1))
   assert.equal(Object.values(game.board.neighborhoods).reduce((sum, location) => sum + location.clues, 0), 3)
   assert.equal(Object.values(game.board.spaces).reduce((sum, location) => sum + location.doom, 0), 6)
-  assert.deepEqual(view.unstable, ['black-cave'])
+  assert.deepEqual(view.unstable, [azathothEvents[game.cards[initial.at(-1)]].doomSpace])
   assert.deepEqual(game.codex.map(entry => entry.number), [2, 3])
 })
 
@@ -429,7 +475,7 @@ test('solo defeat preserves the round and replaces the investigator after Mythos
 })
 
 function startMythos(token) {
-  const game = encounterAt('northside--merchant-district')
+  const game = encounterAt('northside--merchant-district', 'street-05')
   game.cup = [token]
   choose(game, 'ResolveEncounter')
   assert.equal(game.phase, 'MythosPhase')

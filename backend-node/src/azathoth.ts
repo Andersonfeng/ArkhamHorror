@@ -5,7 +5,7 @@ import { azathothEvents, type EventCode } from './azathoth-events.ts'
 import { azathothMonsters, monsterDefinition, type AzathothMonsterCode } from './azathoth-monsters.ts'
 import { coreDrawCards, type CoreDrawCode } from './core-draw-cards.ts'
 import { closestSpaces, shortestSteps } from './board-path.ts'
-import { encounterRules, eventEncounterRules, type EncounterCost, type EncounterEffect, type Skill } from './encounters.ts'
+import { encounterRules, eventEncounterRules, streetEncounterRules, type EncounterCost, type EncounterEffect, type Skill } from './encounters.ts'
 import { drawInt, shuffleCards } from './game-random.ts'
 import { submitChoice } from './game-queue.ts'
 import { drawBottom, drawTop, shuffleIntoTopTwo } from './game-deck.ts'
@@ -36,11 +36,12 @@ const cards = {
   'archive-7': ['A Strange Barrier', 'archive/007'],
   'archive-8': ['Azathoth Awakens!', 'archive/008'],
   'archive-9': ['The Future', 'archive/009'],
-  'street-05': ['Street 5/8', null],
   'northside-05': ['Northside 5/8', null],
   blessed: ['Blessed / Cursed', 'conditions/blessed'],
 } as const
-type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode | CoreDrawCode | DarkPactCode
+type StreetCardCode = keyof typeof streetEncounterRules
+const streetCodes = Object.keys(streetEncounterRules) as StreetCardCode[]
+type CardCode = keyof typeof cards | EventCode | AzathothMonsterCode | CoreDrawCode | DarkPactCode | StreetCardCode
 type AnomalyCode = `temporal-fissure-${string}`
 const anomalyCodes = Array.from({ length: 12 }, (_, index): AnomalyCode =>
   `temporal-fissure-${String(index + 1).padStart(2, '0')}`,
@@ -104,7 +105,7 @@ type Command =
   | { tag: 'ContinueMonsterAttacks' | 'ResumeAfterDefeat' | 'ReplaceInvestigator' }
   | { tag: 'ResolveMythosToken'; contents: string }
   | { tag: 'PlaceDoomInOrder'; contents: string[] }
-  | { tag: 'PlaceMonster'; contents: [number, string] }
+  | { tag: 'PlaceMonster'; contents: [number, string, boolean?] }
   | { tag: 'ContinueMonsterActivation' }
   | { tag: 'FinishHeadline' | 'ResumeRevealedHeadline' | 'AdvanceCardEffect' }
   | { tag: 'ChooseReckoning'; contents: ReckoningSource[] }
@@ -324,11 +325,18 @@ function prepareMonsterDeck(game: AzathothGame) {
 }
 
 function prepareEncounterDecks(game: AzathothGame) {
-  if (game.encounterDecks) return game.encounterDecks
-  const northside = shuffleCards(game.seed ?? String(randomInt(0, 2 ** 30 + 1)), [addCard(game, 'northside-05')])
-  const street = shuffleCards(northside.seed, [addCard(game, 'street-05')])
-  game.seed = street.seed
-  game.encounterDecks = { street: street.cards, northside: northside.cards }
+  if (!game.encounterDecks) {
+    const northside = shuffleCards(game.seed ?? String(randomInt(0, 2 ** 30 + 1)), [addCard(game, 'northside-05')])
+    game.seed = northside.seed
+    game.encounterDecks = { street: [], northside: northside.cards }
+  }
+  const allocated = new Set(Object.values(game.cards))
+  const missing = streetCodes.filter(code => !allocated.has(code))
+  if (missing.length) {
+    const street = shuffleCards(game.seed!, missing.map(code => addCard(game, code)))
+    game.seed = street.seed
+    game.encounterDecks.street.push(...street.cards)
+  }
   return game.encounterDecks
 }
 
@@ -339,6 +347,7 @@ function eventDefinition(game: AzathothGame, card: number) {
 }
 
 function cardName(code: CardCode | AnomalyCode) {
+  if (Object.hasOwn(streetEncounterRules, code)) return 'Street ' + Number(code.slice(-2)) + '/8'
   if (Object.hasOwn(azathothEvents, code)) return 'Event ' + Number(code.slice(-2)) + '/24'
   if (Object.hasOwn(azathothMonsters, code)) return azathothMonsters[code as AzathothMonsterCode].name
   if (Object.hasOwn(coreDrawCards, code)) return coreDrawCards[code as CoreDrawCode].name
@@ -793,8 +802,9 @@ function beginEncounter(game: AzathothGame, investigator: Investigator) {
     if (game.log.at(-1) !== message) game.log.push(message)
     return
   }
-  const effects = eventEffects ?? (street && type && Object.hasOwn(encounterRules['street-05'], type)
-    ? encounterRules['street-05'][type as keyof typeof encounterRules['street-05']]
+  const streetCard = top === undefined ? undefined : streetEncounterRules[game.cards[top] as StreetCardCode]
+  const effects = eventEffects ?? (street && type
+    ? streetCard?.[type as keyof typeof streetEncounterRules['street-05']]
     : encounterRules['northside-05'][space?.id as keyof typeof encounterRules['northside-05']])
   if (!effects) {
     game.status = 'Preview complete'
@@ -915,7 +925,7 @@ function resolveMythosToken(game: AzathothGame, token: string) {
   }
 }
 
-function spawnMonster(game: AzathothGame, at?: string) {
+function spawnMonster(game: AzathothGame, at?: string, exhausted = false) {
   if (!game.monsterDeck) {
     pauseMythos(game, 'Monster deck setup is unavailable in this older save.', 'SpawnMonsterToken')
     return
@@ -941,7 +951,7 @@ function spawnMonster(game: AzathothGame, at?: string) {
     return
   }
   if (targets.length === 1) {
-    game.queue = [{ tag: 'PlaceMonster', contents: [card, targets[0]] }, ...(game.queue ?? [])]
+    game.queue = [{ tag: 'PlaceMonster', contents: exhausted ? [card, targets[0], true] : [card, targets[0]] }, ...(game.queue ?? [])]
     return
   }
   ask(game, 'Choose where the monster spawns', targets.map(space =>
@@ -1340,10 +1350,22 @@ function nextEncounterEffect(game: AzathothGame, investigator: Investigator) {
       const at = effect.at === 'here' ? investigator.space : unstableSpace(game)
       if (at) {
         game.queue = [{ tag: 'AdvanceCardEffect' }, ...(game.queue ?? [])]
-        spawnMonster(game, at)
+        spawnMonster(game, at, effect.exhausted)
       } else advanceEncounter(game, investigator)
       break
     }
+    case 'spawn-clue':
+      game.queue = [{ tag: 'AdvanceCardEffect' }, ...(game.queue ?? [])]
+      spawnClue(game)
+      break
+    case 'move-up-to':
+      game.moving = effect.steps
+      moveQuestion(game, investigator)
+      break
+    case 'lose-money':
+      investigator.money = Math.max(0, investigator.money - effect.amount)
+      advanceEncounter(game, investigator)
+      break
     case 'rumor-discard-offer':
       if (investigator.clues > 0) {
         ask(game, 'Spend a clue to discard the rumor?', [
@@ -1534,7 +1556,7 @@ function recoveryAmounts(effect: Recovery) {
 }
 
 function promptRecovery(game: AzathothGame, investigator: Investigator, effect: Recovery) {
-  if (effect.kind === 'recover' && effect.selfOnly) {
+  if (effect.selfOnly) {
     recoverEncounterTarget(game, investigator, null)
     return
   }
@@ -1928,9 +1950,10 @@ function focusQuestion(game: AzathothGame, investigator: Investigator) {
 function moveQuestion(game: AzathothGame, investigator: Investigator) {
   const adjacent = Object.keys(game.board.borders[investigator.space ?? ''] ?? {})
     .filter(space => !isBlockedEpicenter(game, space))
+  const effect = game.encounterEffects?.[0]
   const state: MoveState = {
     investigator: investigator.id, remaining: game.moving - 1, paidSteps: 0, maxPaidSteps: 0,
-    voluntary: true, ignoringMonsters: false,
+    voluntary: true, ignoringMonsters: effect?.kind === 'move-up-to' && !!effect.ignoringMonsters,
   }
   const choices = adjacent.sort().map(id =>
     choice('SpaceLabel', id, { tag: 'MoveInvestigator', contents: [state, id] }),
@@ -1939,13 +1962,13 @@ function moveQuestion(game: AzathothGame, investigator: Investigator) {
   ask(game, 'Choose an adjacent space', choices)
 }
 
-function enterSpace(game: AzathothGame, investigator: Investigator, space: string) {
+function enterSpace(game: AzathothGame, investigator: Investigator, space: string, ignoringMonsters = false) {
   investigator.space = space
   let stopped = false
   for (const monster of Object.values(game.monsters)) {
     if (monster.state.tag === 'Engaged' && monster.state.contents.includes(investigator.id) &&
       monsterDefinition(game.cards[monster.card]).watcher) monster.space = space
-    if (engageOnArrival(game, investigator, monster.card)) stopped = true
+    if (!ignoringMonsters && engageOnArrival(game, investigator, monster.card)) stopped = true
   }
   return stopped
 }
@@ -2450,17 +2473,19 @@ function dispatch(game: AzathothGame, command: Command) {
       moveQuestion(game, investigator)
       break
     case 'MoveInvestigator': {
-      const space = command.contents[1]
+      const [movement, space] = command.contents
       game.log.push('@' + investigator.id + ' moves to ' + game.board.spaces[space].name)
-      const stopped = enterSpace(game, investigator, space)
+      const stopped = enterSpace(game, investigator, space, movement.ignoringMonsters)
       game.moving = stopped ? 0 : game.moving - 1
       if (game.moving > 0) moveQuestion(game, investigator)
+      else if (game.encounterEffects?.[0]?.kind === 'move-up-to') advanceEncounter(game, investigator)
       else actionTurn(game, investigator)
       break
     }
     case 'FinishMove':
       game.moving = 0
-      actionTurn(game, investigator)
+      if (game.encounterEffects?.[0]?.kind === 'move-up-to') advanceEncounter(game, investigator)
+      else actionTurn(game, investigator)
       break
     case 'EndTurn':
     case 'ContinueToMonsters':
@@ -2473,8 +2498,8 @@ function dispatch(game: AzathothGame, command: Command) {
       nextActivation(game, investigator)
       break
     case 'PlaceMonster': {
-      const [card, space] = command.contents
-      game.monsters[card] = { card, space, state: { tag: 'Ready' }, damage: 0 }
+      const [card, space, exhausted] = command.contents
+      game.monsters[card] = { card, space, state: { tag: exhausted ? 'Exhausted' : 'Ready' }, damage: 0 }
       game.log.push(cardName(game.cards[card]) + ' spawns at ' + game.board.spaces[space].name)
       engageOnArrival(game, investigator, card)
       break
